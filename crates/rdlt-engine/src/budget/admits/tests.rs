@@ -13,6 +13,7 @@ use rdlt_wire::{Decoder, Encoder, Limits};
 
 use super::{HALVED, admitted, cursors_least, kept, least, parts, pushed_arrays, row_overhead};
 use crate::budget::Shares;
+use crate::cost::SEAL;
 use crate::fixtures::lowering::wide::{dictionaries, integers};
 use crate::limits::{COLUMN_RECORD, SCHEMA_KEPT};
 
@@ -30,8 +31,9 @@ fn the_default_budget_admits_these_limits() {
             frame_bytes: 32 * MIB - 6_241 * 33 - 3 * 781 - 10 - 1_024 - (2 * 6_241 + 16) * 320,
             // A third of the 100 MiB pushes may take, less a message's room.
             json_push_bytes: (100 * MIB - MESSAGE_ROOM) / 3,
-            // A cursor waiting and an answer for each of sixteen reads, and half the share.
-            cursor_bytes: 4 * MIB / 34,
+            // A cursor waiting and an answer for each of sixteen reads, and half the share, each
+            // beside its seal.
+            cursor_bytes: 4 * MIB / 34 - SEAL,
             // A read keeps 4 MiB: half for its dictionaries, half for its schema, whose
             // message is a sixth of that.
             dictionary_bytes: 2 * MIB,
@@ -98,7 +100,7 @@ fn the_least_memory_admits_these_limits() {
             limits.schema_bytes,
             limits.schema_columns
         ),
-        (MIN_FRAME_BYTES, 5_001_772, 17_653, 300_111, 50_018, 893)
+        (MIN_FRAME_BYTES, 5_001_772, 17_141, 300_111, 50_018, 893)
     );
     // What a sixteenth of the budget holds of one answer decoded.
     assert_eq!(
@@ -301,9 +303,9 @@ fn the_least_budget_admits_the_protocol_s_least_limits_and_a_byte_less_does_not(
         assert!(admits(least - 1).admit_peer().is_err(), "{readers} readers");
     }
     // Many reads each keep a part of twice the least dictionary at least: a frame sets their
-    // least, the same from eighteen reads to seventy-one, whose share holds eighteen parts there.
+    // least, the same from eighteen reads to sixty-three, whose share holds eighteen parts there.
     assert_eq!(least(18), 37_810_920);
-    for readers in [19, HALVED, HALVED + 1, 71] {
+    for readers in [19, HALVED, HALVED + 1, 63] {
         assert_eq!(least(readers), least(18), "{readers} readers");
         let limits = admitted(Shares::of(least(18) - 1), readers);
         assert!(limits.frame_bytes < MIN_FRAME_BYTES, "{readers} readers");
@@ -312,9 +314,9 @@ fn the_least_budget_admits_the_protocol_s_least_limits_and_a_byte_less_does_not(
             "{readers} readers"
         );
     }
-    // From seventy-two the cursors set it: a byte below, a frame is still at its least, and a
+    // From sixty-four the cursors set it: a byte below, a frame is still at its least, and a
     // cursor is not.
-    for readers in [72, 128, 600_000, 1 << 43] {
+    for readers in [64, 128, 600_000, 1 << 43] {
         assert_eq!(least(readers), cursors_least(readers), "{readers} readers");
         let limits = admitted(Shares::of(least(readers) - 1), readers);
         assert!(limits.frame_bytes >= MIN_FRAME_BYTES, "{readers} readers");

@@ -13,7 +13,7 @@ use rdlt_wire::Limits;
 use rdlt_wire::limits::{Class, MESSAGE_ROOM, MIN_CURSOR_BYTES, MIN_DICTIONARY_BYTES};
 
 use super::Shares;
-use crate::cost::flags_bytes;
+use crate::cost::{SEAL, flags_bytes};
 use crate::limits::{COLUMN_RECORD, CURSOR_SHARE, SCHEMA_KEPT};
 
 /// The limits on what a read sends that a budget of `shares`, read by `readers` reads at once at
@@ -80,7 +80,7 @@ pub(crate) fn admitted(shares: Shares, readers: usize) -> Limits {
         state_bytes: decoded(Class::State),
         control_message_bytes: decoded(Class::Control),
         json_push_bytes: shares.intake.saturating_sub(MESSAGE_ROOM) / JSON_CHARGE,
-        cursor_bytes: shares.cursors / cursor_slots(readers),
+        cursor_bytes: (shares.cursors / cursor_slots(readers)).saturating_sub(SEAL),
         schema_bytes,
         dictionary_bytes: kept / 2,
         ..defaults
@@ -88,17 +88,19 @@ pub(crate) fn admitted(shares: Shares, readers: usize) -> Limits {
     .lesser(&defaults)
 }
 
-/// Cursors the cursors' share holds at once for `readers` reads at once: each read's waiting
-/// for a commit and its answer to a barrier, and one more of each.
+/// Cursors the cursors' share holds at once for `readers` reads at once, each with what its
+/// seal holds beside it: each read's waiting for a commit and its answer to a barrier, and one
+/// more of each.
 fn cursor_slots(readers: u64) -> u64 {
     readers.saturating_add(1).saturating_mul(2)
 }
 
 /// Bytes: the least budget whose cursors' share holds a cursor of the protocol's least,
-/// [`MIN_CURSOR_BYTES`], in each of the slots `readers` reads at once take of it.
+/// [`MIN_CURSOR_BYTES`], with its seal, in each of the slots `readers` reads at once take of it.
 pub(crate) fn cursors_least(readers: usize) -> u64 {
     let readers = u64::try_from(readers).unwrap_or(u64::MAX).max(1);
     MIN_CURSOR_BYTES
+        .saturating_add(SEAL)
         .saturating_mul(cursor_slots(readers))
         .saturating_mul(CURSOR_SHARE)
 }

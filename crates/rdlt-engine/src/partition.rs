@@ -422,8 +422,13 @@ impl Ingested {
             SourceEvent::Checkpoint { cursor, answers } => {
                 // Coalescing never carries rows past a checkpoint, so segments are never split.
                 self.flush(job, context).await?;
-                let next = OpenSegment::new(context.next_segment());
-                let sealed = std::mem::replace(&mut self.open, next);
+                // A segment that staged nothing leaves its id to the next, so the ids of the
+                // segments a commit publishes run on.
+                let next = match self.open.rows {
+                    0 => self.open.id,
+                    _ => context.next_segment(),
+                };
+                let sealed = std::mem::replace(&mut self.open, OpenSegment::new(next));
                 self.sealed_rows = self.sealed_rows.saturating_add(sealed.rows);
                 self.checkpointed |= sealed.read() > 0;
                 let state = PartitionState::Cursor(cursor.clone());
