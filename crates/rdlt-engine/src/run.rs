@@ -28,7 +28,7 @@ use crate::env::Env;
 use crate::error::Error;
 use crate::event::{Announcer, EventKind, Scope};
 use crate::plan::PipelinePlan;
-use crate::report::{AttemptEnd, AttemptLog, Credit, Report, RunStatus, Tally};
+use crate::report::{AttemptEnd, AttemptLog, Report, RunStatus, Tally};
 use crate::scope::contained;
 use crate::status::{Ended, Live, Status};
 
@@ -251,14 +251,11 @@ pub(crate) fn backoff(
     )
 }
 
-/// Tells, through `announcer`, what an attempt that `ended` left to tell: a commit whose report it
-/// ended before, and a commit of an earlier attempt it found landed; whether it progressed.
+/// Tells, through `announcer`, what an attempt that `ended` left to tell, a commit whose report it
+/// ended before; whether it progressed.
 fn told(announcer: &Announcer, ended: Ended) -> bool {
     if let Some(unreported) = ended.unreported {
         announcer.announce(|| unreported.cut_short(announcer.env().instant()));
-    }
-    if let Some(Credit { rows, bytes }) = ended.credited {
-        announcer.announce(|| EventKind::Credited { rows, bytes });
     }
     ended.progressed
 }

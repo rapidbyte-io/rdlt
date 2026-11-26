@@ -30,14 +30,14 @@ use crate::coordinator::{
 };
 use crate::env::Env;
 use crate::error::{Error, ErrorKind, Side, codes};
-use crate::event::{Announcer, Telling};
+use crate::event::{Announcer, EventKind, Telling};
 use crate::limits::LEAST_CALLS;
 use crate::naming::{Naming, recorded};
 use crate::partition::{
     self, ChangeMode, Latest, LoadClock, PartitionContext, PartitionJob, Progress, Slots,
 };
 use crate::plan::PipelinePlan;
-use crate::report::{AttemptEnd, AttemptLog, Tally};
+use crate::report::{AttemptEnd, AttemptLog, Credit, Tally};
 use crate::scope::TaskScope;
 use crate::status::Live;
 use crate::stored::{StateLimits, Stored};
@@ -165,7 +165,10 @@ async fn opened_run(
     log: &Arc<Mutex<AttemptLog>>,
     announcer: &Announcer,
 ) -> Result<AttemptEnd, Error> {
-    log.lock().opened = Some((opened.epoch, opened.landed.clone()));
+    log.lock().opened = Some(opened.epoch);
+    if let Some(Credit { rows, bytes }) = context.live.opened(opened.landed.as_ref())? {
+        announcer.announce(|| EventKind::Credited { rows, bytes });
+    }
     let catalog = context
         .source
         .discover()

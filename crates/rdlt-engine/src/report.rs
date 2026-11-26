@@ -285,9 +285,8 @@ pub(crate) struct AttemptLog {
     pub(crate) end: Option<AttemptEnd>,
     /// The commit in flight, whose response has not arrived.
     pub(crate) pending: Option<Pending>,
-    /// The epoch of the session the attempt opened, and the receipt of the last commit that had
-    /// landed when it did; none where it opened none.
-    pub(crate) opened: Option<(Epoch, Option<Receipt>)>,
+    /// The epoch of the session the attempt opened; none where it opened none.
+    pub(crate) opened: Option<Epoch>,
     /// How many records each stream's reads were last behind their source's newest, with the
     /// least headroom their sources' retention had left.
     pub(crate) behind: BTreeMap<StreamName, (u64, Headroom)>,
@@ -361,7 +360,7 @@ impl Report {
         self.commits += committed.commits;
         self.attempted += 1;
         self.attempts.push(AttemptReport {
-            epoch: attempt.log.opened.as_ref().map(|(epoch, _)| *epoch),
+            epoch: attempt.log.opened,
             started_at: attempt.started_at,
             ended_at: attempt.ended_at,
             commits: committed.commits,

@@ -2,13 +2,14 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 
-use rdlt_connector::{PartitionId, PipelineId, StreamName};
+use parking_lot::Mutex;
+use rdlt_connector::{CommitKey, Epoch, PartitionId, PipelineId, Receipt, StreamName};
 
 use super::clock::{stamp, unstamp};
 use super::{Call, Live, Partitions, Phase, Place, Quiet, RunClock, Step, WriterCalls};
 use crate::budget::budget;
 use crate::env::{Env, InlineEnv};
-use crate::report::{RunStatus, Tally};
+use crate::report::{AttemptLog, Credit, Pending, RunStatus, StreamReport, Tally};
 
 fn live() -> Live {
     let env: Arc<dyn Env> = Arc::new(InlineEnv);
@@ -192,4 +193,36 @@ async fn a_task_the_end_left_running_changes_nothing_the_status_then_shows() {
     let later = live.status();
     assert_eq!(later, ended);
     assert_eq!(later.report, report);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_status_counts_a_lost_answer_once_the_attempt_that_finds_it_landed_opens() {
+    let live = live();
+    let key = CommitKey {
+        epoch: Epoch(2),
+        seq: 1,
+    };
+    let streams = [(StreamName::new("orders").unwrap(), StreamReport::default())];
+    let lost = AttemptLog {
+        opened: Some(Epoch(2)),
+        pending: Some(Pending {
+            key,
+            streams: streams.into(),
+        }),
+        ..AttemptLog::default()
+    };
+    live.started(Arc::new(Mutex::new(lost)), std::time::UNIX_EPOCH);
+    live.ended(None, true).unwrap();
+    live.started(Arc::default(), std::time::UNIX_EPOCH);
+    assert_eq!(live.status().report.rows, 0);
+    let landed = Receipt {
+        key,
+        committed_at: std::time::UNIX_EPOCH,
+        rows: 4,
+        bytes: 40,
+    };
+    let credited = live.opened(Some(&landed)).unwrap();
+    assert_eq!(credited, Some(Credit { rows: 4, bytes: 40 }));
+    let status = live.status();
+    assert_eq!((status.report.rows, status.report.commits), (4, 1));
 }
