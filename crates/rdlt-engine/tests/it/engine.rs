@@ -1137,8 +1137,8 @@ async fn an_earlier_streams_failed_plan_wins_over_a_later_one_failing_sooner() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_refused_stream_s_source_is_never_asked_to_plan() {
-    // The stream before the refused one is planned; the refused one and those after it are not.
+async fn no_stream_is_planned_in_a_run_a_stream_s_check_refuses() {
+    // Neither the stream before the refused one, nor the refused one, nor those after it.
     let streams = vec![
         ScriptStream::new("good", 1, 5, 5),
         ScriptStream::new("refused", 1, 5, 5),
@@ -1171,11 +1171,11 @@ async fn a_refused_stream_s_source_is_never_asked_to_plan() {
         .map(|stream| stream.plans.load(Ordering::SeqCst))
         .take(3)
         .collect();
-    assert_eq!(plans, [1, 0, 0]);
+    assert_eq!(plans, [0, 0, 0]);
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_earlier_streams_failed_plan_wins_over_a_later_ones_refusal() {
+async fn a_later_streams_refusal_wins_over_an_earlier_ones_failed_plan() {
     let mut script = Script::new(vec![
         ScriptStream::new("first", 1, 5, 5),
         ScriptStream::new("refused", 1, 5, 5),
@@ -1192,10 +1192,14 @@ async fn an_earlier_streams_failed_plan_wins_over_a_later_ones_refusal() {
             memory("plan_before_refusal").await,
         )
         .await;
-    let error = outcome.error.expect("planning fails");
+    // The checks refuse it before any plan is made, so the first stream's plan never fails.
+    let error = outcome.error.expect("the run is refused");
     assert_eq!(
-        error.stream().map(ToString::to_string).as_deref(),
-        Some("first"),
+        (
+            error.stream().map(ToString::to_string).as_deref(),
+            error.code()
+        ),
+        (Some("refused"), Some(codes::READ_MODE_UNSUPPORTED)),
         "{error:?}"
     );
 }

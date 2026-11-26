@@ -140,9 +140,22 @@ a run reports and tells must show what it did without changing what it does.
     the table holds again. It names the stream and the read by its mode. Completing the full read,
     replacing the table, mends it, as does a reset with its tables for a source that checkpoints,
     as above.
-  - A stream whose read is refused changes no table: the refusal, or a Config error its source
-    answers its plan with, comes before its table is prepared, as each is a Config error, which
-    only the operator mends.
+  - A failure no retry mends that is known before any table is prepared changes no table. A stream
+    the checks refuse fails the run before any stream is planned. Once every plan has arrived, and
+    before any table is prepared, the run fails, in this order, on: the partitions the streams read
+    at once past their limit; the first read in plan order refused as configured, or whose plan
+    failed with an error no retry mends, which is any its source answers but a transient or
+    rate-limited one, and the engine's refusal of a plan (`plan_invalid`, `phase_unexpected`); and
+    the first load in plan order its table's record refuses (`table_key_mismatch` and the other
+    mismatches of how a table sequences and matches its rows).
+  - Two failures come once tables are prepared. A plan its source fails transiently, or whose wait
+    the engine ends (`deadline_exceeded`), fails the attempt once the tables of the streams before
+    it, and its own, are prepared: the retry prepares the same tables, so the order is decided, not
+    owed. A refusal met as a stream's table is prepared (a declared schema its policy refuses,
+    `schema_frozen` or `schema_change_unsupported`; a child table past its limit,
+    `child_tables_exceeded`; a key column naming refuses) comes once the tables of the streams
+    before it are prepared. That is not yet closed: closing it resolves every declared schema before
+    any table changes.
   - Without this a cycle begun in one mode and resumed in another loses rows: `replace` resumed as
     `append` or `merge` leaves the rows it committed in a generation nothing completes, and
     `append` or `merge` resumed as `replace` swaps in a generation missing them. `specs/cycles.qnt`
