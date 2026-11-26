@@ -5,6 +5,7 @@
 
 mod acks;
 mod lag;
+mod planning;
 mod retried;
 // Linear time is measured as a thread's CPU time, which only Unix offers.
 #[cfg(unix)]
