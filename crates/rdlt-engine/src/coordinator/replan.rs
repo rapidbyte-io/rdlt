@@ -60,9 +60,15 @@ impl Coordinator {
     ///
     /// Phases begin only after a commit, which takes every seal the coordinator has seen: a phase
     /// begun here could leave a seal of the last one to commit after it, recording a position of
-    /// the phase before.
+    /// the phase before. A stop asked for while the source plans leaves the stream as it was: a
+    /// stopping attempt starts nothing more.
     pub(super) async fn replan_stream(&mut self, stream: usize) -> Result<(), Error> {
-        let planned = self.plan_stream(stream).await?;
+        let planned = tokio::select! {
+            biased;
+            // A stop request comes before the plan, as it comes before more data.
+            () = self.parts.stop.cancelled() => return Ok(()),
+            planned = self.plan_stream(stream) => planned?,
+        };
         let run = &mut self.parts.streams[stream];
         let Some(phases) = run.phases.as_mut() else {
             return Ok(());

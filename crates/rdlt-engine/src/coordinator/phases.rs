@@ -11,7 +11,7 @@ use rdlt_connector::{
 };
 use tokio::sync::mpsc;
 
-use super::{Coordinator, PartitionRun};
+use super::{Coordinator, PartitionRun, cancelled};
 use crate::error::{Error, ErrorKind, Side, codes};
 use crate::partition::{self, ChangeMode, PartitionContext, PartitionJob};
 use crate::transform::stage::Stage;
@@ -162,6 +162,11 @@ impl Coordinator {
     }
 
     /// What the source plans for `stream` from the state of its phase the destination holds.
+    ///
+    /// # Errors
+    ///
+    /// As [`plan_of`], and a cancelled error where the attempt is cancelled while the source
+    /// plans.
     pub(super) async fn plan_stream(&self, stream: usize) -> Result<PartitionPlan, Error> {
         let name = &self.parts.streams[stream].name;
         let state = self.parts.streams[stream]
@@ -173,7 +178,12 @@ impl Coordinator {
                 ..StreamState::default()
             })
             .unwrap_or_default();
-        plan_of(self.parts.source.as_ref(), name, &state).await
+        tokio::select! {
+            biased;
+            // Cancellation wins: the attempt is ending, and reads nothing more.
+            () = self.parts.cancel.cancelled() => Err(cancelled()),
+            planned = plan_of(self.parts.source.as_ref(), name, &state) => planned,
+        }
     }
 
     /// Begins `stream`'s phase `next`, starting its partitions where `planned` says: the phase's
