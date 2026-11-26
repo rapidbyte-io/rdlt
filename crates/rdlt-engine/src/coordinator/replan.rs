@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 
 use rdlt_connector::{Partition, PartitionId, PartitionPlan};
 
+use super::phases::named;
 use super::{Coordinator, PartitionRun};
 use crate::error::Error;
 use crate::partition::resumed;
@@ -54,26 +55,25 @@ impl Coordinator {
         Ok(())
     }
 
-    /// Plans `stream` again: a plan of the same phase is read as it now says, and one naming a new
-    /// phase waits for the next commit to begin it.
+    /// Plans `stream` again: a plan of the same phase is read as it now says, its phase's latest
+    /// plan, and one naming a new phase waits for the next commit to begin it.
     ///
     /// Phases begin only after a commit, which takes every seal the coordinator has seen: a phase
     /// begun here could leave a seal of the last one to commit after it, recording a position of
     /// the phase before.
     pub(super) async fn replan_stream(&mut self, stream: usize) -> Result<(), Error> {
         let planned = self.plan_stream(stream).await?;
-        self.parts.streams[stream].named = planned
-            .partitions
-            .iter()
-            .map(|partition| partition.id().clone())
-            .collect();
-        let Some(phases) = self.parts.streams[stream].phases.as_mut() else {
+        let run = &mut self.parts.streams[stream];
+        let Some(phases) = run.phases.as_mut() else {
             return Ok(());
         };
         phases.settled = false;
         match planned.phase {
             Some(next) if next != phases.phase => Ok(()),
-            _ => self.rebalance(stream, &planned),
+            _ => {
+                run.named = named(&planned);
+                self.rebalance(stream, &planned)
+            }
         }
     }
 

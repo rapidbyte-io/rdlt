@@ -56,7 +56,7 @@ use crate::writer::Writers;
 pub(crate) use cycle::{Cycle, FullRead};
 pub(crate) use done::DoneMarkers;
 use done::Recorded;
-pub(crate) use phases::{Begun, Launcher, Phases, Template, launcher, plan_of};
+pub(crate) use phases::{Begun, Launcher, Phases, Template, launcher, named, plan_of};
 pub(crate) use run::PartitionRun;
 use waiting::WaitingSeals;
 
@@ -78,8 +78,8 @@ pub(crate) struct StreamRun {
     /// How the stream's table sequences and matches its rows, where state records otherwise; the
     /// next commit records it.
     pub(crate) sequences: Option<(TablePath, Keying)>,
-    /// Every partition the stream's latest plan names: the done ones it leaves unread among
-    /// them, whose markers stay under state pressure.
+    /// Every partition the latest plan of the stream's phase names: the done ones it leaves
+    /// unread among them, whose markers stay under state pressure.
     pub(crate) named: BTreeSet<PartitionId>,
 }
 

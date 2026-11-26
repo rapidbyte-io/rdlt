@@ -8,7 +8,7 @@ use rdlt_connector::{
 };
 
 use crate::attempt::RunContext;
-use crate::coordinator::{Begun, Cycle, FullRead, plan_of};
+use crate::coordinator::{Begun, Cycle, FullRead, named, plan_of};
 use crate::error::{Error, ErrorKind, codes};
 use crate::partition::{read_named, reset_remedy, resumed};
 use crate::plan::StreamPlan;
@@ -150,11 +150,7 @@ async fn partitions(
 ) -> Result<Partitioned, Error> {
     let name = plan.name();
     let planned = plan_of(context.source.as_ref(), name, state).await?;
-    let named = planned
-        .partitions
-        .iter()
-        .map(|partition| partition.id().clone())
-        .collect();
+    let named = named(&planned);
     if let Some(phase) = planned.phase.filter(|phase| *phase != state.phase) {
         if plan.read_mode() != ReadMode::Cdc {
             return Err(Error::new(

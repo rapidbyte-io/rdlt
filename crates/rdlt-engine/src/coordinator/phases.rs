@@ -2,7 +2,7 @@
 //! partition of a phase has ended and its end is committed, the stream is planned again, and a plan
 //! naming a new phase starts that phase's partitions.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use rdlt_connector::{
@@ -81,6 +81,12 @@ pub(crate) async fn plan_of(
     Ok(planned)
 }
 
+/// Every partition `planned` names, those it leaves unread among them.
+pub(crate) fn named(planned: &PartitionPlan) -> BTreeSet<PartitionId> {
+    let partitions = planned.partitions.iter();
+    partitions.map(|partition| partition.id().clone()).collect()
+}
+
 /// Starts the partitions the coordinator plans.
 pub(crate) type Launcher = Box<dyn Fn(PartitionJob) -> Result<(), Error> + Send + Sync>;
 
@@ -138,16 +144,18 @@ impl Coordinator {
     }
 
     /// Plans `stream` again from its committed state; a plan naming a new phase starts the
-    /// phase's partitions, and any other settles the stream.
+    /// phase's partitions, and any other settles the stream, its phase's latest plan.
     async fn plan_again(&mut self, stream: usize) -> Result<(), Error> {
         let planned = self.plan_stream(stream).await?;
-        let Some(phases) = self.parts.streams[stream].phases.as_mut() else {
+        let run = &mut self.parts.streams[stream];
+        let Some(phases) = run.phases.as_mut() else {
             return Ok(());
         };
         match planned.phase {
             Some(next) if next != phases.phase => self.begin(stream, next, planned),
             _ => {
                 phases.settled = true;
+                run.named = named(&planned);
                 Ok(())
             }
         }
@@ -168,7 +176,8 @@ impl Coordinator {
         plan_of(self.parts.source.as_ref(), name, &state).await
     }
 
-    /// Begins `stream`'s phase `next`, starting its partitions where `planned` says.
+    /// Begins `stream`'s phase `next`, starting its partitions where `planned` says: the phase's
+    /// latest plan.
     ///
     /// Only a change stream reads in phases: `phase_unexpected` for any other.
     pub(super) fn begin(
@@ -199,6 +208,7 @@ impl Coordinator {
         begun.starts.clone_from(&planned.starts);
         phases.begun = Some(begun);
         phases.phase = next;
+        run.named = named(&planned);
         // The phase's partitions have ended, their ends committed: their places are free.
         self.retired
             .extend(std::mem::take(&mut phases.reading).into_values());

@@ -5,13 +5,15 @@ use std::collections::BTreeMap;
 use std::io;
 
 use rdlt_connector::wire::commit_bytes;
+use std::sync::Arc;
+
 use rdlt_connector::{
-    CommitKey, CommitMeta, Cursor, Epoch, PartitionId, PartitionState, PipelineState, SegmentSet,
-    StateChange, StateRecord,
+    CommitKey, CommitMeta, Cursor, Epoch, PartitionId, PartitionPlan, PartitionState,
+    PipelineState, SegmentSet, StateChange, StateRecord,
 };
 
-use super::{Harness, Setup, ended, name, partition, position, stream};
-use crate::coordinator::Coordinator;
+use super::{Harness, Planned, Setup, bounded, ended, name, partition, phased, position, stream};
+use crate::coordinator::{Coordinator, StreamRun};
 use crate::error::codes;
 use crate::partition::Progress;
 use crate::plan::WriteMode;
@@ -162,6 +164,64 @@ async fn done_markers_make_room_for_state_and_never_for_new_child_tables() {
         meta.state_delta.last(),
         Some(&StateChange::Delete(marker.key))
     );
+}
+
+/// A coordinator of `changes`, which starts no partition, whose state holds `marker` and is held
+/// to `limits`, and whose source plans as `plans` say.
+async fn pressed(
+    changes: StreamRun,
+    marker: &StateRecord,
+    limits: StateLimits,
+    plans: Vec<PartitionPlan>,
+) -> (Coordinator, Harness) {
+    let (mut coordinator, harness) = Setup::new(vec![changes], Vec::new()).coordinator().await;
+    coordinator.parts.launcher = Box::new(|_| Ok(()));
+    coordinator.parts.source = Arc::new(Planned::new(plans));
+    let state = PipelineState::from_records(std::slice::from_ref(marker)).unwrap();
+    coordinator.parts.done = crate::coordinator::DoneMarkers::from(&state);
+    coordinator.parts.stored = Stored::of(std::slice::from_ref(marker), limits);
+    (coordinator, harness)
+}
+
+/// Whether a commit of `born` beside the done marker `marker`, which only that marker's room
+/// fits, is refused rather than made to fit by forgetting it.
+fn keeps(coordinator: &Coordinator, marker: &StateRecord, born: &StateRecord) {
+    let mut meta = committing(vec![StateChange::Put(born.clone())]);
+    let relieved = coordinator.relieve(&mut meta, &[]);
+    let refused = relieved.map(|(_, forgotten)| forgotten).unwrap_err();
+    assert_eq!(
+        refused.code(),
+        Some(codes::STATE_BYTES_EXCEEDED),
+        "{refused}"
+    );
+    assert!(
+        !meta
+            .state_delta
+            .contains(&StateChange::Delete(marker.key.clone()))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_done_markers_of_partitions_the_plan_of_the_phase_named_stay_under_pressure() {
+    let (marker, born) = (done("d0"), done("d1"));
+    let limits = past_by_a_byte(&marker, &born, u64::MAX);
+    // A phase the attempt begins: the plan that begins it names the done partition.
+    let begun = PartitionPlan::new(vec![bounded("d0")]).phase(1);
+    let (mut coordinator, _harness) = pressed(phased(&["s0"]), &marker, limits, Vec::new()).await;
+    coordinator.begin(0, 1, begun).unwrap();
+    keeps(&coordinator, &marker, &born);
+    // A phase planned again that ends the stream's reads: the plan names the done partition.
+    let settled = PartitionPlan::new(vec![bounded("d0")]);
+    let (mut coordinator, _harness) =
+        pressed(phased(&["s0"]), &marker, limits, vec![settled]).await;
+    coordinator.advance_phases().await.unwrap();
+    keeps(&coordinator, &marker, &born);
+    // A following run's plan naming a phase not yet begun: the phase read still names it.
+    let next = PartitionPlan::new(vec![bounded("n0")]).phase(1);
+    let (mut coordinator, _harness) = pressed(phased(&["d0"]), &marker, limits, vec![next]).await;
+    coordinator.parts.follow = true;
+    coordinator.replan_stream(0).await.unwrap();
+    keeps(&coordinator, &marker, &born);
 }
 
 #[tokio::test(start_paused = true)]

@@ -101,8 +101,9 @@ one run to the next, puts both at risk:
   cursor, and a plan naming it reads nothing from it. Each partition entry records the load
   whose commit wrote it. A commit that would otherwise be refused as `state_bytes_exceeded`
   deletes with it as few done markers as it needs, of partitions the latest plans of the
-  attempt's streams do not name, the earliest recorded first; the run report names them, by
-  stream, as `forgotten`, since a plan that names one again reads it again from its beginning:
+  phases the attempt's streams read do not name, the earliest recorded first; the run report
+  names them, by stream, as `forgotten`, since a plan that names one again reads it again from
+  its beginning:
   the latest 128 (`REPORTED_FORGOTTEN`), and a count of those before, so a run that forgets for
   ever keeps a bounded report.
   A partition that is not done is never forgotten: where state still does not fit, the commit

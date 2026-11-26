@@ -1,5 +1,6 @@
 //! Making room in stored state for a commit that would pass its limit: the done markers of
-//! partitions the attempt's plans no longer name go, the earliest recorded first.
+//! partitions the latest plans of their streams' phases do not name go, the earliest recorded
+//! first.
 //!
 //! A done marker says a partition was read to its end, so a plan naming it reads nothing from it.
 //! One forgotten is read again from its beginning should a plan name it again, which the report
@@ -16,7 +17,7 @@ use crate::stored::Measured;
 
 impl Coordinator {
     /// Admits the commit `meta`, deleting with it as few done markers of partitions the latest
-    /// plans of the attempt's streams leave out as it takes for the state it leaves to fit, the
+    /// plans of the streams' phases leave out as it takes for the state it leaves to fit, the
     /// earliest recorded first: what it measured of the commit, and the markers it deleted, by
     /// stream.
     ///
