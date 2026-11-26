@@ -156,9 +156,9 @@ a run reports and tells must show what it did without changing what it does.
   nothing; a commit of another epoch fenced; one whose `after` is not the landed key fenced and
   coded `commit_stale`, publishing nothing; the rest applied, writing their key in the same
   transaction (clause `D-LANDED`). The open returns the landed key's receipt, so a run credits a
-  commit whose answer was lost to the attempt that made it once the next open finds its key
-  landed, and the report matches what the destination published; an attempt is named in the
-  report by its epoch.
+  commit whose answer was lost to the attempt that made it as the next open finds its key
+  landed, before the attempt that opened reads anything, and the report and the run's status
+  match what the destination published; an attempt is named in the report by its epoch.
 - **A commit the destination answers transiently is sent again in place.** A try the
   destination's connector answers `Transient` or `RateLimited`, with none of the host's codes, is
   sent again on the same session: the same commit, by the same key and expecting the same key

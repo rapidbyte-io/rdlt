@@ -4,7 +4,7 @@
 #[cfg(test)]
 mod tests;
 
-use rdlt_connector::PipelineId;
+use rdlt_connector::{PipelineId, Receipt};
 
 use super::{AttemptRecord, Pending, Report};
 use crate::error::Error;
@@ -13,7 +13,7 @@ use crate::error::Error;
 #[derive(Debug)]
 pub(crate) struct Ledger {
     report: Report,
-    /// A failed attempt's commit in flight, credited to it once a later attempt's open finds its
+    /// A failed attempt's commit in flight, credited to it as a later attempt's open finds its
     /// key landed.
     unresolved: Option<Pending>,
 }
@@ -34,14 +34,36 @@ impl Ledger {
         }
     }
 
-    /// Records `attempt`, which `failed` or not: whether a commit of it moved the load on, a
-    /// commit that left every partition where it stood and published nothing being no progress,
-    /// and what it credited.
+    /// Notes that an attempt opened the destination to find `landed` the last commit that
+    /// landed: what it credited.
     ///
     /// A failed attempt's commit in flight is credited, to the attempt whose epoch its key names,
-    /// once a later attempt's open finds that key the last that landed; where it finds another,
-    /// the commit never landed or a later one landed on it, and goes uncredited. An attempt that
-    /// never opened found nothing, so the commit stays in flight for the next.
+    /// where `landed` is that commit; where it is another, the commit never landed or a later one
+    /// landed on it, and goes uncredited. Until an attempt opens, the commit stays in flight.
+    ///
+    /// # Errors
+    ///
+    /// `receipt_overflow` where the commit takes the run's totals past what they hold.
+    pub(crate) fn opened(&mut self, landed: Option<&Receipt>) -> Result<Option<Credit>, Error> {
+        let Some(pending) = self.unresolved.take() else {
+            return Ok(None);
+        };
+        let Some(commit) = landed.and_then(|landed| pending.landed(landed)) else {
+            return Ok(None);
+        };
+        let credit = Credit {
+            rows: commit.receipt.rows,
+            bytes: commit.receipt.bytes,
+        };
+        self.report.credit(commit)?;
+        Ok(Some(credit))
+    }
+
+    /// Records `attempt`, which `failed` or not: whether a commit of it moved the load on, a
+    /// commit that left every partition where it stood and published nothing being no progress.
+    ///
+    /// A failed attempt's commit in flight waits for a later attempt's open to find whether it
+    /// landed.
     ///
     /// # Errors
     ///
@@ -51,26 +73,14 @@ impl Ledger {
         &mut self,
         mut attempt: AttemptRecord,
         failed: bool,
-    ) -> Result<(bool, Option<Credit>), Error> {
+    ) -> Result<bool, Error> {
         let log = &mut attempt.log;
-        let mut credited = None;
-        if let Some((_, landed)) = &log.opened
-            && let Some(pending) = self.unresolved.take()
-            && let Some(commit) = landed.as_ref().and_then(|landed| pending.landed(landed))
-        {
-            let credit = Credit {
-                rows: commit.receipt.rows,
-                bytes: commit.receipt.bytes,
-            };
-            self.report.credit(commit)?;
-            credited = Some(credit);
-        }
         if failed && let Some(pending) = log.pending.take() {
             self.unresolved = Some(pending);
         }
         let progressed = log.progressed;
         self.report.absorb(attempt)?;
-        Ok((progressed, credited))
+        Ok(progressed)
     }
 
     /// The run's report so far, of the attempts that ended.

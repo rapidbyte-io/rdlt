@@ -64,7 +64,7 @@ fn attempt(epoch: Epoch, commits: Vec<CommitRecord>, error: Option<&Error>) -> A
                     committed.add(commit).unwrap();
                     committed
                 }),
-            opened: Some((epoch, None)),
+            opened: Some(epoch),
             ..AttemptLog::default()
         },
         error: error.map(Error::report),
@@ -142,7 +142,7 @@ fn a_report_lists_the_latest_attempts_and_counts_every_one() {
             attempt(epoch, vec![commit(epoch, 2, &[("orders", 2, 16)])], None)
         })
         .collect();
-    let first_listed = attempts[5].log.opened.as_ref().map(|(epoch, _)| *epoch);
+    let first_listed = attempts[5].log.opened;
     let pipeline = PipelineId::parse("orders").unwrap();
     let report = Report::fold(pipeline, RunStatus::Stopped, attempts, Duration::ZERO, 0);
     assert_eq!(report.attempts.len(), REPORTED_ATTEMPTS);

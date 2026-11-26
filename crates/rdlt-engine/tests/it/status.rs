@@ -370,3 +370,46 @@ async fn a_commit_sent_again_in_place_shows_its_try_since_the_try_began() {
     );
     stopped(run).await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_commit_whose_answer_was_lost_counts_as_soon_as_the_attempt_that_finds_it_opens() {
+    let (engine, told) = told_engine(commit_every(10));
+    let destination = failing(memory("status_credited").await, Step::LoseResponse);
+    let mut events = ScriptStream::new("events", 1, 30, 10);
+    events.plan_wait = Duration::from_secs(60);
+    let (_, source) = Script::new(vec![events]).connect("status_credited").await;
+    let mut run = engine.run(
+        pipeline("status_credited", [stream("events")]),
+        source,
+        destination,
+    );
+    // A status lists the attempt in progress with those that ended.
+    when(&mut run, |status| status.report.attempted == 2).await;
+    // The second attempt has opened, finding the first's commit landed, and waits for its plan.
+    passing(&mut run, Duration::from_secs(30)).await;
+    let planning = run.status();
+    let second = planning
+        .report
+        .attempts
+        .last()
+        .expect("the second attempt is listed");
+    assert_eq!(
+        (planning.report.attempted, second.rows),
+        (2, 0),
+        "it has read nothing"
+    );
+    assert!(planning.report.rows > 0, "{:?}", planning.report);
+    let credited = told
+        .kinds()
+        .into_iter()
+        .any(|kind| matches!(kind, EventKind::Credited { .. }));
+    assert!(credited, "the credit is told as the attempt opens");
+    let outcome = run.await;
+    assert_eq!(
+        outcome.report.status,
+        RunStatus::Succeeded,
+        "{:?}",
+        outcome.error
+    );
+    assert_eq!(outcome.report.rows, 30);
+}

@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Instant, SystemTime};
 
 use parking_lot::{Mutex, MutexGuard};
-use rdlt_connector::{PartitionId, PipelineId, StreamName};
+use rdlt_connector::{PartitionId, PipelineId, Receipt, StreamName};
 
 use super::clock::{stamp, unstamp};
 use super::{
@@ -56,8 +56,6 @@ struct State {
 pub(crate) struct Ended {
     /// Whether a commit of it moved the load on.
     pub(crate) progressed: bool,
-    /// What a commit of an earlier attempt it found landed published, where it found one.
-    pub(crate) credited: Option<Credit>,
     /// Its commit that landed whose report it ended before, which the run tells of.
     pub(crate) unreported: Option<Unreported>,
 }
@@ -197,6 +195,17 @@ impl Live {
         (state.phase, state.since) = (Phase::Opening, now);
     }
 
+    /// Notes that the attempt in progress opened the destination to find `landed` the last
+    /// commit that landed: what an earlier attempt's commit whose answer was lost published,
+    /// where `landed` is that commit, which counts in the run's report from now.
+    ///
+    /// # Errors
+    ///
+    /// As [`Ledger::opened`] fails.
+    pub(crate) fn opened(&self, landed: Option<&Receipt>) -> Result<Option<Credit>, Error> {
+        self.state.lock().ledger.opened(landed)
+    }
+
     /// Folds in the attempt in progress, which ended `failed` or not with `error`.
     ///
     /// # Errors
@@ -219,10 +228,9 @@ impl Live {
             log,
             error,
         };
-        let (progressed, credited) = state.ledger.record(record, failed)?;
+        let progressed = state.ledger.record(record, failed)?;
         Ok(Ended {
             progressed,
-            credited,
             unreported,
         })
     }
