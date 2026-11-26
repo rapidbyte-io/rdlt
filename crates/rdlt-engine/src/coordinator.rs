@@ -419,7 +419,8 @@ impl Coordinator {
         }
         self.sealing.insert(seal.partition);
         self.due.sealed(seal.partition, seal.rows, seal.bytes);
-        self.sealed.push(seal);
+        let stream = self.parts.partitions[seal.partition].stream;
+        self.sealed.push(stream, seal);
     }
 
     /// Commits `meta`, whose state changes are `measured` and whose partitions stand at

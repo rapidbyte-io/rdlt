@@ -6,6 +6,7 @@ use rdlt_wire::limits::{MESSAGE_ROOM, MIN_CURSOR_BYTES, MIN_DICTIONARY_BYTES, MI
 
 use super::{BatchPolicy, CommitPolicy, EngineConfig, RetryPolicy};
 use crate::budget::{Shares, admitted};
+use crate::cost::SEAL;
 use crate::error::{ErrorKind, codes};
 
 #[test]
@@ -160,7 +161,7 @@ fn the_limits_are_the_lesser_of_those_configured_and_those_the_memory_admits() {
         Limits {
             frame_bytes: (32 << 20) - 6_241 * 33 - 3 * 781 - 10 - 1_024 - (2 * 6_241 + 16) * 320,
             json_push_bytes: ((100 << 20) - MESSAGE_ROOM) / 3,
-            cursor_bytes: (4 << 20) / 34,
+            cursor_bytes: (4 << 20) / 34 - SEAL,
             dictionary_bytes: 2 << 20,
             schema_bytes: (2 << 20) / 6,
             schema_columns: 6_241,
@@ -200,7 +201,7 @@ fn reading_more_partitions_at_once_lowers_what_each_read_may_send() {
     };
     let mut prev_limits = build(1).unwrap().limits();
     // Up to the most partitions the default memory reads at once, as their cursors leave it.
-    for partitions in 2..=511 {
+    for partitions in 2..=454 {
         let limits = build(partitions).unwrap().limits();
         assert!(
             limits.cursor_bytes <= prev_limits.cursor_bytes,
@@ -229,25 +230,35 @@ fn reading_more_partitions_at_once_lowers_what_each_read_may_send() {
         (most.dictionary_bytes, most.schema_columns)
     );
     // Sixteen and sixty-four partitions: a cursor is the cursors' share over twice one more
-    // than the partitions.
+    // than the partitions, less its seal.
     let cursors = memory / 64;
-    assert_eq!(build(16).unwrap().limits().cursor_bytes, cursors / 34);
-    assert_eq!(build(64).unwrap().limits().cursor_bytes, cursors / 130);
+    assert_eq!(
+        build(16).unwrap().limits().cursor_bytes,
+        cursors / 34 - SEAL
+    );
+    assert_eq!(
+        build(64).unwrap().limits().cursor_bytes,
+        cursors / 130 - SEAL
+    );
 }
 
 #[test]
 fn partitions_beyond_the_parts_the_memory_holds_need_more_memory_only_for_their_cursors() {
     let most = EngineConfig::least_memory(18);
     assert_eq!(most, 37_810_920);
-    for partitions in [19, 71] {
+    for partitions in [19, 63] {
         assert_eq!(EngineConfig::least_memory(partitions), most, "{partitions}");
     }
-    // From 72 partitions the cursors set the least: a cursor of the protocol's least in each of
-    // two slots a partition and two more, whose share is a 64th of the memory.
-    for partitions in [72, 128, 257, 511, 1_024, MAX_PLAN_PARTITIONS] {
+    // From 64 partitions the cursors set the least: a cursor of the protocol's least and its seal
+    // in each of two slots a partition and two more, whose share is a 64th of the memory.
+    for partitions in [64, 128, 257, 454, 1_024, MAX_PLAN_PARTITIONS] {
         let slots = 2 * (u64::try_from(partitions).unwrap() + 1);
         let least = EngineConfig::least_memory(partitions);
-        assert_eq!(least, 64 * MIN_CURSOR_BYTES * slots, "{partitions}");
+        assert_eq!(
+            least,
+            64 * (MIN_CURSOR_BYTES + SEAL) * slots,
+            "{partitions}"
+        );
         let config = EngineConfig::builder()
             .memory(least)
             .partitions(partitions)
@@ -284,7 +295,7 @@ fn partitions_beyond_the_parts_the_memory_holds_need_more_memory_only_for_their_
 
 #[test]
 fn memory_whose_cursors_hold_less_than_the_protocol_s_least_cursor_a_slot_is_refused() {
-    // At the default memory, 1024 partitions would leave each cursor 2046 bytes.
+    // At the default memory, 1024 partitions would leave each cursor 1,534 bytes.
     let memory = EngineConfig::default().memory().get();
     let build = |memory, partitions| {
         EngineConfig::builder()
@@ -298,15 +309,15 @@ fn memory_whose_cursors_hold_less_than_the_protocol_s_least_cursor_a_slot_is_ref
         (ErrorKind::Config, Some(codes::MEMORY_BELOW_MINIMUM))
     );
     let least = EngineConfig::least_memory(1_024);
-    assert_eq!(least, 537_395_200);
+    assert_eq!(least, 604_569_600);
     let said = refused.to_string();
     assert!(said.contains(&format!("is {least} bytes")), "{said}");
     let limits = build(least, 1_024).unwrap().limits();
     assert_eq!(limits.cursor_bytes, MIN_CURSOR_BYTES);
     assert_eq!(limits.admit_peer(), Ok(()));
-    // The default memory reads at most 511 partitions at once.
-    assert!(build(memory, 511).is_ok());
-    let refused = build(memory, 512).unwrap_err();
+    // The default memory reads at most 454 partitions at once.
+    assert!(build(memory, 454).is_ok());
+    let refused = build(memory, 455).unwrap_err();
     assert_eq!(refused.code(), Some(codes::MEMORY_BELOW_MINIMUM));
 }
 

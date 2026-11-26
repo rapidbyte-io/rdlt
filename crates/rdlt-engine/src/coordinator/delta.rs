@@ -9,11 +9,11 @@ use rdlt_connector::{
 };
 
 use super::cycle::KEPT_COMPLETIONS;
-use super::waiting::Standing;
+use super::waiting::{Counted, Standing, Taken};
 use super::{Coordinator, FullRead};
 use crate::partition::CursorHold;
 use crate::plan::WriteMode;
-use crate::report::{ColumnDiscards, StreamReport};
+use crate::report::StreamReport;
 
 /// What the sealed segments of a commit add up to.
 pub(super) struct Collected {
@@ -54,40 +54,28 @@ impl Coordinator {
     /// The sealed segments with rows, each partition's newest position, and each stream's counts,
     /// discards included.
     pub(super) fn collect(&mut self) -> Collected {
+        self.due.committing();
+        let Taken {
+            counted,
+            segments,
+            standing,
+        } = self.sealed.take();
+        self.sealing.clear();
         let mut collected = Collected {
-            segments: SegmentSet::new(),
+            segments,
             positions: BTreeMap::new(),
             reported: BTreeMap::new(),
             streams: BTreeMap::new(),
             held: Vec::new(),
         };
-        self.due.committing();
-        let (counted, standing) = self.sealed.take();
-        self.sealing.clear();
-        let mut discards: BTreeMap<usize, ColumnDiscards> = BTreeMap::new();
-        for seal in counted {
-            let stream = self.parts.partitions[seal.partition].stream;
-            // Each seal taken counts something of its stream's: rows, drops or shredding.
-            let counts = collected.streams.entry(stream).or_default();
-            if seal.rows > 0 {
-                collected.segments.insert(seal.segment);
-                counts.commits = 1;
-            }
-            counts.rows += seal.rows;
-            counts.bytes += seal.bytes;
-            counts.discarded_rows += seal.discarded_rows;
-            counts.discarded_values += seal.discarded_values;
-            counts.deletes_ignored += seal.deletes_ignored;
-            counts.truncates_ignored += seal.truncates_ignored;
-            counts.shred.add(&seal.shred);
-            counts.filtered.add(seal.filtered);
-            if !seal.discards.is_empty() {
-                discards.entry(stream).or_default().absorb(seal.discards);
-            }
-        }
-        for (stream, discards) in discards {
-            let counts = collected.streams.entry(stream).or_default();
+        // Each stream counted counts something: rows, drops or shredding.
+        for (stream, counted) in counted {
+            let Counted {
+                mut counts,
+                discards,
+            } = counted;
             counts.discards = discards.reported();
+            collected.streams.insert(stream, counts);
         }
         collected.stand(standing);
         // A partition done with no cursor among the seals is told the cursor it stood at: no

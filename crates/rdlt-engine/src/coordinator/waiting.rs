@@ -2,40 +2,36 @@
 
 use std::collections::BTreeMap;
 
-use rdlt_connector::{Cursor, PartitionState, SegmentId};
+use rdlt_connector::{Cursor, PartitionState, SegmentSet};
 
 use crate::partition::{CursorHold, Seal};
-use crate::report::{ColumnDiscards, FilteredRows, ShredCounts};
+use crate::report::{ColumnDiscards, ShredCounts, StreamReport};
 
-/// Seals as they arrive, until a commit takes them: what each sealed segment counts, and where
-/// each partition stands once they are committed.
+/// Seals as they arrive, until a commit takes them: what each stream's sealed segments count,
+/// added up as they arrive, the segments that hold rows, and where each partition stands once
+/// they are committed.
 ///
 /// A seal at a cursor takes its partition's place and releases the cursor before it, so however
 /// many checkpoints a source sends, one cursor a partition waits; a seal that counts nothing
-/// keeps nothing else. A seal that ends a partition done keeps the cursor before it, which its
-/// source is still told.
+/// keeps nothing else, and one that counts keeps nothing of its own but its segment's id. A seal
+/// that ends a partition done keeps the cursor before it, which its source is still told.
 #[derive(Debug, Default)]
 pub(super) struct WaitingSeals {
-    counted: Vec<Counted>,
+    counted: BTreeMap<usize, Counted>,
+    /// The segments of the seals waiting that hold rows.
+    segments: SegmentSet,
     standing: BTreeMap<usize, Standing>,
     /// Bytes: the cursors the partitions stand at and are still to be told.
     cursor_bytes: u64,
 }
 
-/// What a sealed segment adds to its stream's counts.
-#[derive(Debug, PartialEq)]
+/// What the sealed segments of a stream add to its counts.
+#[derive(Debug, Default, PartialEq)]
 pub(super) struct Counted {
-    pub(super) partition: usize,
-    pub(super) segment: SegmentId,
-    pub(super) rows: u64,
-    pub(super) bytes: u64,
-    pub(super) discarded_rows: u64,
-    pub(super) discarded_values: u64,
+    /// Their counts, but what the stream's schema policy discarded.
+    pub(super) counts: StreamReport,
+    /// What the stream's schema policy discarded in them, in the order they were sealed.
     pub(super) discards: ColumnDiscards,
-    pub(super) deletes_ignored: u64,
-    pub(super) truncates_ignored: u64,
-    pub(super) shred: ShredCounts,
-    pub(super) filtered: FilteredRows,
 }
 
 /// Where a partition stands once the seals waiting are committed.
@@ -58,42 +54,43 @@ impl Standing {
     }
 }
 
+impl Counted {
+    /// Adds what `seal` counts, taking what its schema policy discarded.
+    fn add(&mut self, seal: &mut Seal) {
+        let counts = &mut self.counts;
+        if seal.rows > 0 {
+            counts.commits = 1;
+        }
+        counts.rows += seal.rows;
+        counts.bytes += seal.bytes;
+        counts.discarded_rows += seal.discarded_rows;
+        counts.discarded_values += seal.discarded_values;
+        counts.deletes_ignored += seal.deletes_ignored;
+        counts.truncates_ignored += seal.truncates_ignored;
+        counts.shred.add(&seal.shred);
+        counts.filtered.add(seal.filtered);
+        if !seal.discards.is_empty() {
+            self.discards.absorb(std::mem::take(&mut seal.discards));
+        }
+    }
+}
+
 impl WaitingSeals {
-    /// Adds `seal`: its counts, unless it counts nothing, and its position in place of its
-    /// partition's.
-    pub(super) fn push(&mut self, seal: Seal) {
-        let counts = !seal.moves_only() || seal.shred != ShredCounts::default();
+    /// Adds `seal`, of the stream at `stream`: its counts to the stream's, unless it counts
+    /// nothing, and its position in place of its partition's.
+    pub(super) fn push(&mut self, stream: usize, mut seal: Seal) {
+        if !seal.moves_only() || seal.shred != ShredCounts::default() {
+            if seal.rows > 0 {
+                self.segments.insert(seal.segment);
+            }
+            self.counted.entry(stream).or_default().add(&mut seal);
+        }
         let Seal {
             partition,
-            segment,
-            rows,
-            bytes,
             state,
-            answers: _,
-            discarded_rows,
-            discarded_values,
-            discards,
-            deletes_ignored,
-            truncates_ignored,
-            shred,
-            filtered,
             held,
+            ..
         } = seal;
-        if counts {
-            self.counted.push(Counted {
-                partition,
-                segment,
-                rows,
-                bytes,
-                discarded_rows,
-                discarded_values,
-                discards,
-                deletes_ignored,
-                truncates_ignored,
-                shred,
-                filtered,
-            });
-        }
         let earlier = self.standing.remove(&partition);
         if let Some(told) = earlier.as_ref().and_then(Standing::told) {
             self.cursor_bytes = self.cursor_bytes.saturating_sub(bytes_of(told));
@@ -128,10 +125,16 @@ impl WaitingSeals {
         self.cursor_bytes
     }
 
-    /// What the seals waiting counted, in order.
+    /// What the seals waiting counted, by stream.
     #[cfg(test)]
-    pub(super) fn counted(&self) -> impl Iterator<Item = &Counted> {
-        self.counted.iter()
+    pub(super) fn counted(&self) -> &BTreeMap<usize, Counted> {
+        &self.counted
+    }
+
+    /// The segments of the seals waiting that hold rows.
+    #[cfg(test)]
+    pub(super) fn segments(&self) -> &SegmentSet {
+        &self.segments
     }
 
     /// Where each partition stands once the seals waiting are committed.
@@ -140,14 +143,24 @@ impl WaitingSeals {
         &self.standing
     }
 
-    /// Takes every seal waiting: what each counted, in order, and where each partition stands.
-    pub(super) fn take(&mut self) -> (Vec<Counted>, BTreeMap<usize, Standing>) {
+    /// Takes every seal waiting: what each stream's counted, the segments that hold rows, and
+    /// where each partition stands.
+    pub(super) fn take(&mut self) -> Taken {
         self.cursor_bytes = 0;
-        (
-            std::mem::take(&mut self.counted),
-            std::mem::take(&mut self.standing),
-        )
+        Taken {
+            counted: std::mem::take(&mut self.counted),
+            segments: std::mem::take(&mut self.segments),
+            standing: std::mem::take(&mut self.standing),
+        }
     }
+}
+
+/// The seals a commit takes: what each stream's counted, by stream, the segments that hold
+/// rows, and where each partition stands.
+pub(super) struct Taken {
+    pub(super) counted: BTreeMap<usize, Counted>,
+    pub(super) segments: SegmentSet,
+    pub(super) standing: BTreeMap<usize, Standing>,
 }
 
 /// Bytes: what `cursor` holds.

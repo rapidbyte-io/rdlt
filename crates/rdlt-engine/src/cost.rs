@@ -1,5 +1,6 @@
 //! What the engine charges its budget as a partition reads: each push by what it keeps alive, a
-//! checkpoint by its cursor's bytes, and what the read keeps beside its events.
+//! checkpoint by its cursor's bytes and what its seal holds beside, and what the read keeps
+//! beside its events.
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -69,6 +70,10 @@ pub(crate) const KEY_BATCH: u64 = 512;
 /// Bytes: what comparing a flush's merge keys holds whatever its batches: the map of key types to
 /// batches and the lists of them.
 pub(crate) const KEY_FLUSH: u64 = 2_048;
+
+/// Bytes: what a checkpoint's seal holds beside its cursor as it waits for its commit, the
+/// message that carries it and what holds its charge, which its admission charges with it.
+pub(crate) const SEAL: u64 = 512;
 
 /// Bytes: what a row of a column of bytes or of text takes beside its value: its offset and its
 /// validity.
@@ -172,6 +177,19 @@ impl Charging {
     }
 }
 
+/// `denied`, a checkpoint's refusal, in the bytes of its cursor: what the cursor asked, and the
+/// most one may take, beside its seal.
+fn unsealed(denied: Denied) -> Denied {
+    match denied {
+        Denied::TooLarge(large) => Denied::TooLarge(TooLarge {
+            asked: large.asked.saturating_sub(SEAL),
+            limit: large.limit.saturating_sub(SEAL),
+            ..large
+        }),
+        exhausted @ Denied::Exhausted(_) => exhausted,
+    }
+}
+
 /// The name of the limit a push beyond what pushes may take of the budget passes.
 const PUSH: &str = "push bytes";
 
@@ -193,7 +211,9 @@ impl Admission for Charging {
         let (bytes, cursor) = match event {
             SourceEvent::Push(push) => (push_charge(push), false),
             // A cursor waits with its seal for a commit, which alone releases it.
-            SourceEvent::Checkpoint { cursor, .. } => (count(cursor.bytes().len()), true),
+            SourceEvent::Checkpoint { cursor, .. } => {
+                (count(cursor.bytes().len()).saturating_add(SEAL), true)
+            }
             SourceEvent::Replan | SourceEvent::Behind { .. } => {
                 return Box::pin(async { Ok(None) });
             }
@@ -201,7 +221,8 @@ impl Admission for Charging {
         Box::pin(async move {
             if cursor {
                 let admitted = self.budget.acquire_cursor(bytes).await;
-                let admitted = admitted.map_err(|denied| self.refused("cursor bytes", denied));
+                let admitted =
+                    admitted.map_err(|denied| self.refused("cursor bytes", unsealed(denied)));
                 let admitted = self.admitted(admitted?);
                 return Ok(Some(Box::new(Admitted::new(bytes, admitted)) as Permit));
             }

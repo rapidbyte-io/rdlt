@@ -291,6 +291,38 @@ async fn a_read_ending_at_its_last_cursor_holds_that_cursor_in_the_cursors_share
     assert_eq!(budget.reserved(), 0);
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_checkpoint_after_no_rows_leaves_the_segment_open_under_its_id() {
+    let budget = MemoryBudget::new(64 << 20, Arc::new(InlineEnv), Duration::from_secs(60));
+    let (progress, _told) = tokio::sync::mpsc::unbounded_channel();
+    let context = PartitionContext {
+        progress,
+        ..on_pool(budget, Pool::inline()).await
+    };
+    let job = reading();
+    let opened = context.next_segment();
+    let mut ingested = Ingested {
+        open: OpenSegment::new(opened),
+        ..received(0, 0, None)
+    };
+    for next in 1..=3_u64 {
+        let checkpoint = rdlt_connector::SourceEvent::Checkpoint {
+            cursor: Cursor::encode(1, &next).unwrap(),
+            answers: None,
+        };
+        ingested
+            .handle(&job, &context, None, checkpoint)
+            .await
+            .unwrap();
+    }
+    assert_eq!(ingested.open.id, opened, "the segment staged nothing");
+    assert_eq!(
+        context.next_segment(),
+        SegmentId(opened.0 + 1),
+        "no id was drawn"
+    );
+}
+
 /// A partition's context over `budget` whose jobs run on `pool`, its source never called and its
 /// writers ended.
 pub(super) async fn on_pool(budget: MemoryBudget, pool: Pool) -> PartitionContext {

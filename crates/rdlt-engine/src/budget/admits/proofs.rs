@@ -8,6 +8,7 @@ use rdlt_wire::limits::{Class, MESSAGE_ROOM, MIN_CURSOR_BYTES, MIN_DICTIONARY_BY
 
 use super::{HALVED, admitted, cursors_least, kept, least, parts, pushed_arrays, row_overhead};
 use crate::budget::Shares;
+use crate::cost::SEAL;
 use crate::limits::{COLUMN_RECORD, SCHEMA_KEPT};
 
 /// Any count of reads at once, from one to `HALVED`, the most whose least budget is found by
@@ -21,7 +22,8 @@ fn any_readers() -> usize {
 /// within half a request; JSON text, its message's room and the batches it becomes within what
 /// pushes take, at the longest text that fits but where the wire's own limit binds; where the
 /// budget admits a peer, a frame decoded within what pushes take; any other answer decoded within
-/// the answers' share; every read's cursor and answer within the cursors' share; a schema, its
+/// the answers' share; every read's cursor and answer, each with its seal, within the cursors'
+/// share where it holds a cursor at all; a schema, its
 /// decoding and the dictionaries within what a read keeps, every part of what reads keep within
 /// their share, and each twice the least dictionary where the share holds one; and a table's
 /// records within the tables' share.
@@ -53,7 +55,8 @@ fn what_each_admitted_limit_admits_fits_the_share_it_draws_on() {
         assert!(decoded(class) <= shares.control);
     }
     let reads = u64::try_from(readers).unwrap_or(u64::MAX);
-    assert!(limits.cursor_bytes.saturating_mul(2 * (reads + 1)) <= shares.cursors);
+    let sealed = limits.cursor_bytes.saturating_add(SEAL);
+    assert!(limits.cursor_bytes == 0 || sealed.saturating_mul(2 * (reads + 1)) <= shares.cursors);
     let schema = limits.schema_bytes.saturating_mul(SCHEMA_KEPT);
     assert!(schema.saturating_add(limits.dictionary_bytes) <= kept);
     let parts = parts(shares, readers).get();

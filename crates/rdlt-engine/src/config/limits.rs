@@ -41,11 +41,12 @@ impl EngineConfig {
     /// [`MAX_PLAN_PARTITIONS`](rdlt_connector::limits::MAX_PLAN_PARTITIONS), the most a
     /// configuration reads, while the memory a byte below does not.
     ///
-    /// It is the same from eighteen partitions to seventy-one, as the reads that are not followed
-    /// read no more at once than the parts what reads keep is divided into. From seventy-two, the
+    /// It is the same from eighteen partitions to sixty-three, as the reads that are not followed
+    /// read no more at once than the parts what reads keep is divided into. From sixty-four, the
     /// cursors' share must hold a cursor of the protocol's least,
-    /// [`MIN_CURSOR_BYTES`](rdlt_wire::limits::MIN_CURSOR_BYTES), in two slots a partition and two
-    /// more: 512 KiB of memory a partition, so the default 256 MiB reads 511 at most.
+    /// [`MIN_CURSOR_BYTES`](rdlt_wire::limits::MIN_CURSOR_BYTES), with its seal, in two slots a
+    /// partition and two more: 576 KiB of memory a partition, so the default 256 MiB reads 454 at
+    /// most.
     pub fn least_memory(partitions: usize) -> u64 {
         least(partitions)
     }

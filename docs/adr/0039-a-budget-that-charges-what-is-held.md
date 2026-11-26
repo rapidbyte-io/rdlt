@@ -101,7 +101,7 @@ budget before it is held, or bounded by a limit with a typed refusal.
   |---|---|---|---|---|
   | frame bytes | what pushes may take less what a read keeps, `MESSAGE_ROOM` and the arrays of a batch of every column, two a column, with a view's data buffer a column, and half a request less what a row of the widest table takes beside its values | 4,194,304 | 29,345,742 | 64 MiB |
   | json push bytes | a third of what pushes may take less `MESSAGE_ROOM` | 5,001,772 | 34,952,448 | 64 MiB |
-  | cursor bytes | the cursors' share over twice one more than the partitions, which the least memory keeps at 4,096 at least | 17,653 | 123,361 | 4 MiB |
+  | cursor bytes | the cursors' share over twice one more than the partitions, less a seal each, which the least memory keeps at 4,096 at least | 17,141 | 122,849 | 4 MiB |
   | dictionary bytes | half of what a read keeps | 300,111 | 2,097,152 | 64 MiB |
   | schema bytes | a sixth of the other half, for the message and what the decoder keeps for the schema it decodes to, under five times the message | 50,018 | 349,525 | 4 MiB |
   | schema columns | the tables' share over half a kilobyte a column, and schema bytes over 56 a column | 893 | 6,241 | 10,000 |
@@ -109,11 +109,11 @@ budget before it is held, or bounded by a limit with a typed refusal.
   | state bytes | the answers' share: state is bounded on what it holds decoded, and a commit leaves no more | 2,400,891 | 16,777,216 | 16 MiB |
   | control message bytes | the answers' share over sixteen | 150,055 | 262,144 | 256 KiB |
 
-  - **Cursors.** Every partition may hold a cursor waiting for a commit and a barrier's answer
-    at once, with room for one more: a barrier's answers always fit, so a source that keeps to
-    its cursor limit never waits on a barrier for room. The protocol lets no peer set a cursor
-    limit below 4,096 bytes (`MIN_CURSOR_BYTES`), so every source can say where it stands: a
-    position of a few fields fits, and so does one that names a file's path, an object's key (up
+  - **Cursors.** Every partition may hold a cursor waiting for a commit and a barrier's answer at
+    once, each with its seal, with room for one more: a barrier's answers always fit, so a source
+    that keeps to its cursor limit never waits on a barrier for room. The protocol lets no peer set
+    a cursor limit below 4,096 bytes (`MIN_CURSOR_BYTES`), so every source can say where it stands:
+    a position of a few fields fits, and so does one that names a file's path, an object's key (up
     to 1,024 bytes in the common object stores) or a page's token beside its offset.
   - **Rows.** A frame is at most half a request less a row's null in each column, unchanged
     flags over every column as text, the metadata lowering adds and the arrays of the piece the
@@ -156,7 +156,7 @@ budget before it is held, or bounded by a limit with a typed refusal.
   (`MIN_DICTIONARY_BYTES`, 256 KiB), or whose cursor limit is below the protocol's least
   (`MIN_CURSOR_BYTES`, 4 KiB), is refused when the engine's configuration is built, with
   `memory_below_minimum` naming the least memory from which every memory up admits it:
-  38,414,264 bytes at the default sixteen partitions, 37,810,920 from eighteen to seventy-one
+  38,414,264 bytes at the default sixteen partitions, 37,810,920 from eighteen to sixty-three
   and 50,060,952 at one (`EngineConfig::least_memory`). Half a request for lowering must hold a
   frame and the row beside it, so the least is about nine frames at sixteen partitions; fewer
   partitions each keep more, so a schema may have more columns and the row beside a frame takes
@@ -165,10 +165,11 @@ budget before it is held, or bounded by a limit with a typed refusal.
   partitions need no more memory for their reads: at the least, the share holds eighteen parts,
   and the reads that are not followed read no more at once than the parts. They need more for
   their cursors, whose share is divided among two slots a partition and two more: from
-  seventy-two partitions a cursor of the protocol's least in each sets the least memory, 512 KiB
-  a partition, so the default 256 MiB reads 511 partitions at most, 1,024 need 537,395,200 bytes
-  and 16,384 need 8,590,458,880. Partitions above 16,384, the most an attempt reads at once
-  (`MAX_PLAN_PARTITIONS`), are refused when the configuration is built, with `config_invalid`.
+  sixty-four partitions a cursor of the protocol's least in each, with its seal, sets the least
+  memory, 576 KiB a partition, so the default 256 MiB reads 454 partitions at most, 1,024 need
+  604,569,600 bytes and 16,384 need 9,664,266,240. Partitions above 16,384, the most an attempt
+  reads at once (`MAX_PLAN_PARTITIONS`), are refused when the configuration is built, with
+  `config_invalid`.
 - **A peer's dictionary and cursor limits have a least.** A handshake whose limits set a
   dictionary limit below `MIN_DICTIONARY_BYTES`, none included, or a cursor limit below
   `MIN_CURSOR_BYTES`, is refused at either end with `limit_below_minimum`, as any limit below its
@@ -430,7 +431,8 @@ budget before it is held, or bounded by a limit with a typed refusal.
   allocations it does not share with its input where those are fewer: a builder's spare capacity
   is held, and charged by the capacity of its buffers, until the piece is written.
 - **Admission takes the event.** `Admission::admit` is given the event, and the engine costs it
-  before it waits: a push by what it keeps alive, a checkpoint by its cursor's bytes. The wait
+  before it waits: a push by what it keeps alive, a checkpoint by its cursor's bytes and what
+  its seal holds beside them as it waits for its commit, 512 bytes (`SEAL`). The wait
   borrows nothing of the event, which the sink holds beside it.
 - **A unit's pieces share what is charged.** A piece lowered from a unit is charged for the
   allocations it keeps alive beyond the unit's batches, each once, and for its batch's arrays;
@@ -480,7 +482,13 @@ budget before it is held, or bounded by a limit with a typed refusal.
   - A checkpoint's permit stays with its seal until the commit that takes it has landed, or until
     a later seal of its partition at a cursor takes its place, which frees the cursor and then its
     permit: one cursor a partition, however many a source sends, whatever rows come between. A
-    seal ending its partition done keeps the cursor before it, so the source is still told it. A seal with rows starts a new epoch of its partition,
+    seal ending its partition done keeps the cursor before it, so the source is still told it.
+    What the seals waiting count is added to their streams' counts as each arrives, and their
+    segments are a set of ranges of ids, which run on as a checkpoint after a segment that staged
+    nothing keeps its id: the coordinator keeps no record a seal. While a commit is in flight the
+    seals queue for the coordinator, each holding its permit, so the cursors' share bounds how
+    many queue whatever their cursors hold; what a seal's discards name beside its counts, up to
+    128 columns, is not charged. A seal with rows starts a new epoch of its partition,
     and a waiting seal reaches the coordinator only through a message queued in its own epoch,
     so no commit records a position past rows still on their way.
   - A commit is due once waiting cursors hold half the cursors' share, and once one waits for
@@ -714,8 +722,11 @@ admitted, and what a remote connector's calls hold in transport.
   observation, a build again and the reservation it plans.
 - Checkpoints wait for room in the cursors' share. A source whose cursors are megabytes commits
   more often, and one whose cursor is beyond the share cannot be loaded under that budget.
+  Behind a commit in flight, a source that checkpoints small cursors waits for it to land after
+  about the share over its cursor and 512 bytes, some 8,000 checkpoints at the default, where
+  checkpoints of empty cursors never waited.
 - Reading many partitions at once takes memory for their cursors even where each cursor is a
-  few bytes: from seventy-two partitions, 512 KiB of memory a partition. A configuration with
+  few bytes: from sixty-four partitions, 576 KiB of memory a partition. A configuration with
   less is refused when it is built, naming the memory that holds them, rather than telling its
   sources cursors of a few hundred bytes, or a few, which a cursor naming a path passes.
 - A batch decoded from a frame is charged for the dictionaries its keys name, which the host

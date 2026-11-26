@@ -25,7 +25,7 @@ use rdlt_connector::{Admission, Field, LogicalType, Push, SourceEvent, TypeKind}
 use rdlt_testkit::drawn::{Drawn, KINDS, Scalar, array, field, values};
 use rdlt_wire::limits::MESSAGE_ROOM;
 
-use super::{Admitted, Charging, Keeping};
+use super::{Admitted, Charging, Keeping, SEAL};
 use crate::budget::MemoryBudget;
 use crate::env::Env;
 use crate::normalize::as_list;
@@ -658,10 +658,10 @@ async fn a_push_is_admitted_for_what_it_keeps_alive_and_its_arrays() {
 }
 
 #[tokio::test]
-async fn a_checkpoint_is_admitted_for_its_cursor_and_signals_for_nothing() {
-    let (budget, admission) = charging(6_400, 1);
+async fn a_checkpoint_is_admitted_for_its_cursor_and_its_seal_and_signals_for_nothing() {
+    let (budget, admission) = charging(64 * (100 + SEAL), 1);
     let held = admission.admit(&checkpoint(40)).await.unwrap();
-    assert_eq!(budget.reserved(), 40);
+    assert_eq!(budget.reserved(), 40 + SEAL);
     for event in [
         SourceEvent::Replan,
         SourceEvent::Behind {
@@ -671,7 +671,7 @@ async fn a_checkpoint_is_admitted_for_its_cursor_and_signals_for_nothing() {
     ] {
         assert!(admission.admit(&event).await.unwrap().is_none());
     }
-    assert_eq!(budget.reserved(), 40);
+    assert_eq!(budget.reserved(), 40 + SEAL);
     drop(held);
     assert_eq!(budget.reserved(), 0);
     assert!(Admitted::of(Box::new(7_u8)).is_none());
@@ -679,7 +679,7 @@ async fn a_checkpoint_is_admitted_for_its_cursor_and_signals_for_nothing() {
 
 #[tokio::test(start_paused = true)]
 async fn a_push_or_a_cursor_beyond_what_it_may_take_is_refused_naming_the_limit() {
-    // Pushes may take 2,500 bytes of this budget and cursors 100.
+    // Pushes may take 2,500 bytes of this budget.
     let (budget, admission) = charging(6_400, 1);
     // JSON of 749 bytes is charged 2,503, three bytes a byte and a message's room.
     let refused = admission.admit(&pushed_json(749)).await.err().unwrap();
@@ -696,6 +696,11 @@ async fn a_push_or_a_cursor_beyond_what_it_may_take_is_refused_naming_the_limit(
     let push = SourceEvent::Push(Push::Arrow(batch));
     let refused = admission.admit(&push).await.err().unwrap();
     assert_eq!(refused.code(), Some("push_exceeds_budget"));
+    // None of them waited, was reserved, or counts as the budget's failure.
+    assert_eq!((budget.reserved(), budget.peak()), (0, 2_500));
+    assert_eq!(admission.exhausted(), None);
+    // Cursors may take 100 bytes of this budget, each beside its seal.
+    let (budget, admission) = charging(64 * (100 + SEAL), 1);
     let refused = admission.admit(&checkpoint(101)).await.err().unwrap();
     assert_eq!(refused.code(), Some("limit_exceeded"));
     let limit = refused.limit().unwrap();
@@ -703,9 +708,8 @@ async fn a_push_or_a_cursor_beyond_what_it_may_take_is_refused_naming_the_limit(
         (limit.name, limit.limit, limit.actual),
         ("cursor bytes", 100, 101)
     );
-    // None of them waited, was reserved, or counts as the budget's failure.
-    assert_eq!((budget.reserved(), budget.peak()), (0, 2_500));
-    assert_eq!(admission.exhausted(), None);
+    assert!(admission.admit(&checkpoint(100)).await.unwrap().is_some());
+    assert_eq!((budget.reserved(), admission.exhausted()), (0, None));
 }
 
 #[tokio::test(start_paused = true)]
@@ -825,9 +829,11 @@ async fn sixteen_reads_keeping_all_they_may_leave_pushes_and_checkpoints_flowing
     assert!(reads[0].charge(1).is_err());
     let started = clock().instant();
     let mut admitted = Vec::new();
+    // A cursor of the longest the cursors' share holds between them beside their seals, and a
+    // megabyte of JSON.
+    let longest = (256 << 10) - usize::try_from(SEAL).unwrap();
     for read in &reads {
-        // A cursor of the longest the cursors' share holds between them, and a megabyte of JSON.
-        admitted.push(read.admit(&checkpoint(256 << 10)).await.unwrap());
+        admitted.push(read.admit(&checkpoint(longest)).await.unwrap());
         admitted.push(read.admit(&pushed_json(1 << 20)).await.unwrap());
     }
     assert_eq!(clock().instant().duration_since(started), Duration::ZERO);

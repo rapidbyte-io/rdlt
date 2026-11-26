@@ -344,28 +344,32 @@ fn deadline(wait: Option<Duration>) -> Duration {
 /// attempt whose connector calls each wait `wait` where one is given: how the run ended, and how
 /// long it took.
 ///
-/// Each row is checkpointed with a cursor of a quarter of what cursors may take, as large as the
-/// source is told it may send, so behind a commit that has not landed the fifth finds no room
-/// and waits.
+/// Each row is checkpointed with a cursor as large as the source is told it may send, which with
+/// its seal takes a quarter of what cursors may take, so behind a commit that has not landed the
+/// fifth finds no room and waits.
 async fn behind_a_commit(
     name: &str,
     gate: &Arc<Gate>,
     wait: Option<Duration>,
 ) -> (RunOutcome, Duration) {
-    let steps: Steps = Arc::new(|step| match step {
-        step if step < 12 && step.is_multiple_of(2) => {
-            Some(Step::Batch(batch(Arc::new(Int64Array::from(vec![1_i64])))))
-        }
-        step if step < 12 => Some(Step::Checkpoint(
-            usize::try_from(ONE_READ / 64 / 4).expect("a size"),
-        )),
-        _ => None,
-    });
     let config = commit_every(1)
         .memory(ONE_READ)
         .partitions(1)
         .retry(RetryPolicy::default().max_attempts(1))
         .writers(1);
+    let told = config
+        .clone()
+        .build()
+        .expect("a valid configuration")
+        .limits();
+    let cursor = usize::try_from(told.cursor_bytes).expect("a size");
+    let steps: Steps = Arc::new(move |step| match step {
+        step if step < 12 && step.is_multiple_of(2) => {
+            Some(Step::Batch(batch(Arc::new(Int64Array::from(vec![1_i64])))))
+        }
+        step if step < 12 => Some(Step::Checkpoint(cursor)),
+        _ => None,
+    });
     let config = match wait {
         Some(wait) => config.connector_wait(wait),
         None => config,
