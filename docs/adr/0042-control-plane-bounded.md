@@ -166,7 +166,8 @@ to be taken on trust either. Without the rules below:
   reserved prefixes of 256 bytes each, and an identifier at least 16 bytes long. Naming folds the
   rules once; the coordinator tracks partitions by id and counts what has ended. An attempt reads
   no more than 16,384 partitions at once, whatever the streams it selects and the phases it
-  begins.
+  begins: its streams' partitions are counted as their plans arrive, a plan that would start
+  once they are past the limit is not made, and an attempt past it changes no table.
 - **Names are what a reader sees.** Stream names, namespaces, partition ids and table path
   segments refuse every character that shown text escapes (ADR 0037's classifier); naming
   replaces them for a destination that takes any character. Every destination identifier the

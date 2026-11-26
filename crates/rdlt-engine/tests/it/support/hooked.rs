@@ -29,6 +29,17 @@ struct Hooked {
     called: Arc<AtomicBool>,
 }
 
+/// A hook that notes it was called in what it returns.
+pub(crate) fn noting() -> (Hook, Arc<AtomicBool>) {
+    let called = Arc::new(AtomicBool::new(false));
+    let noted = Arc::clone(&called);
+    let hook: Hook = Arc::new(move || {
+        noted.store(true, Ordering::SeqCst);
+        Box::pin(async {})
+    });
+    (hook, called)
+}
+
 /// `inner`, calling `hook` at `at`.
 pub(crate) fn hooked(inner: Arc<dyn Destination>, at: At, hook: Hook) -> Arc<dyn Destination> {
     Arc::new(Hooked {

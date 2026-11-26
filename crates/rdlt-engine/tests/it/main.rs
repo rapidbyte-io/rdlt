@@ -40,6 +40,7 @@ mod normalized;
 mod owned;
 mod phases;
 mod placement;
+mod planned;
 mod recorded;
 mod replanning;
 mod reserved;

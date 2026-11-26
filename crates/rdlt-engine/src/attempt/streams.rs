@@ -6,6 +6,7 @@ mod reads;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rdlt_connector::{
     Capabilities, Catalog, Checkpointing, ColumnKey, ColumnPath, GenerationId, PipelineState,
@@ -15,7 +16,7 @@ use rdlt_connector::{
 use self::prepare::prepare;
 use self::reads::{Partitioned, Read, Sourced, read, sourced};
 use super::check::{check_excluded, check_stream, check_transformed};
-use super::{Planned, RunContext, sequences, together};
+use super::{Planned, RunContext, sequences, together, within_partition_limit};
 use crate::coordinator::{FullRead, Phases, StreamRun, Template};
 use crate::error::{Error, ErrorKind, codes};
 use crate::limits::PLANS_AT_ONCE;
@@ -45,7 +46,9 @@ impl<'a> Planning<'a> {
     /// planned and prepared, and its refusal is returned unless one of them fails. The first
     /// error in plan order is returned, whichever failed first, and no stream after it changes a
     /// table. Each stream's read is chosen in plan order before any plan starts, as a new full
-    /// read draws its generation.
+    /// read draws its generation. The partitions the streams read at once are counted as their
+    /// plans arrive: a plan that would start once they are past the limit is refused unmade, and
+    /// streams past it change no table.
     pub(super) async fn streams(
         &mut self,
         plans: &[StreamPlan],
@@ -67,13 +70,14 @@ impl<'a> Planning<'a> {
             .iter()
             .map(|plan| read(self.context, plan, self.state))
             .collect();
-        let context = self.context;
+        let (context, reading) = (self.context, AtomicUsize::new(0));
         let sourcing = plans
             .iter()
             .zip(reads)
-            .map(|(plan, read)| sourced(context, plan, read))
+            .map(|(plan, read)| sourced(context, plan, read, &reading))
             .collect();
         let sourced = together::in_order(sourcing, PLANS_AT_ONCE).await;
+        within_partition_limit(reading.load(Ordering::SeqCst))?;
         let mut planned = Vec::with_capacity(plans.len());
         for ((plan, checked), sourced) in plans.iter().zip(accepted).zip(sourced) {
             planned.push(self.stream(plan, checked, tables, sourced).await?);

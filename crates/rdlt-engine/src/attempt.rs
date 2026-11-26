@@ -190,8 +190,6 @@ async fn opened_run(
         .announced(announcer.clone())
         .committed(&opened.state)?;
     let planned = planning.streams(context.plan.streams(), &tables).await?;
-    let partitions = planned.iter().map(|stream| stream.partitions.len()).sum();
-    within_partition_limit(partitions)?;
     let tables = Arc::new(tables);
     launch(
         context,
@@ -253,8 +251,9 @@ async fn open(context: &RunContext) -> Result<Opened, Error> {
     })
 }
 
-/// Refuses an attempt reading more than `partitions` at once: each is a task and bookkeeping,
-/// whichever stream it reads, so the limit on a plan's partitions holds for all of them.
+/// Refuses an attempt reading `partitions` at once, where they are more than a plan may name:
+/// each is a task and bookkeeping, whichever stream it reads, so the limit on a plan's partitions
+/// holds for all of them.
 ///
 /// # Errors
 ///
