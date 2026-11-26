@@ -1,13 +1,14 @@
 //! How an attempt reads each of its streams, and the partitions its source plans for it.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rdlt_connector::{
     Cursor, Fills, GenerationId, Partition, PartitionId, PartitionState, PipelineState, ReadMode,
     StreamState,
 };
 
-use crate::attempt::RunContext;
+use crate::attempt::{RunContext, within_partition_limit};
 use crate::coordinator::{Begun, Cycle, FullRead, named, plan_of};
 use crate::error::{Error, ErrorKind, codes};
 use crate::partition::{read_named, reset_remedy, resumed};
@@ -122,20 +123,51 @@ pub(super) struct Sourced {
     pub(super) partitioned: Result<Partitioned, Error>,
 }
 
-/// The partitions the source plans for `plan`'s stream, read as `read` says; none for a read
-/// already completed, and a refused read's refusal.
-pub(super) async fn sourced(context: &RunContext, plan: &StreamPlan, read: Read) -> Sourced {
+/// The partitions the source plans for `plan`'s stream, read as `read` says, and counted in
+/// `reading`; none for a read already completed, and a refused read's refusal.
+pub(super) async fn sourced(
+    context: &RunContext,
+    plan: &StreamPlan,
+    read: Read,
+    reading: &AtomicUsize,
+) -> Sourced {
     let (full, partitioned) = match read {
-        Read::Incremental(state) => (FullRead::None, partitions(context, plan, &state).await),
-        Read::Ending(state) => (FullRead::Ends, partitions(context, plan, &state).await),
+        Read::Incremental(state) => {
+            let partitioned = counted(context, plan, &state, reading).await;
+            (FullRead::None, partitioned)
+        }
+        Read::Ending(state) => {
+            let partitioned = counted(context, plan, &state, reading).await;
+            (FullRead::Ends, partitioned)
+        }
         Read::Cycle(cycle, state) => {
-            let partitioned = partitions(context, plan, &state).await;
+            let partitioned = counted(context, plan, &state, reading).await;
             (FullRead::Reads(cycle), partitioned)
         }
         Read::Completed => (FullRead::None, Ok(Partitioned::default())),
         Read::Refused(error) => (FullRead::None, Err(error)),
     };
     Sourced { full, partitioned }
+}
+
+/// The partitions of `plan`'s stream still to read, as [`partitions`] plans them, added to
+/// `reading`, the partitions the attempt's streams read at once: a plan that would start once
+/// they are past the limit is refused unmade.
+///
+/// # Errors
+///
+/// As [`partitions`] fails, and as [`within_partition_limit`] refuses the partitions read at
+/// once.
+async fn counted(
+    context: &RunContext,
+    plan: &StreamPlan,
+    state: &StreamState,
+    reading: &AtomicUsize,
+) -> Result<Partitioned, Error> {
+    within_partition_limit(reading.load(Ordering::SeqCst))?;
+    let partitioned = partitions(context, plan, state).await?;
+    reading.fetch_add(partitioned.partitions.len(), Ordering::SeqCst);
+    Ok(partitioned)
 }
 
 /// The partitions of `plan`'s stream still to read, with their committed cursors; a plan
