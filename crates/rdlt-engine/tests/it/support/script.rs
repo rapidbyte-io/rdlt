@@ -9,8 +9,8 @@ use arrow_array::{Int64Array, RecordBatch, StringArray};
 use parking_lot::Mutex;
 use rdlt_connector::{
     Checkpointing, ConnectContext, ConnectorError, ConnectorErrorKind, Emitter, Field, Headroom,
-    LogicalType, Partition, PartitionId, ReadMode, ReadStream, Result, Source, SourceConnector,
-    StreamName, StreamSpec, StreamState, Streams, TableSchema, source_factory,
+    LogicalType, Partition, PartitionId, PartitionPlan, ReadMode, ReadStream, Result, Source,
+    SourceConnector, StreamName, StreamSpec, StreamState, Streams, TableSchema, source_factory,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -66,6 +66,8 @@ pub(crate) struct ScriptStream {
     pub(crate) plan_wait: Duration,
     /// How many times the source was asked to plan the stream's partitions.
     pub(crate) plans: AtomicUsize,
+    /// How the source plans the stream, where not as the script plans its streams.
+    pub(crate) planning: Option<Planning>,
 }
 
 /// Where a scripted read waits forever.
@@ -97,6 +99,7 @@ impl ScriptStream {
             replayable: true,
             plan_wait: Duration::ZERO,
             plans: AtomicUsize::new(0),
+            planning: None,
         }
     }
 
@@ -123,6 +126,10 @@ pub(crate) enum Planning {
     Fails,
     /// The plan names its first partition twice.
     Twice,
+    /// The plan names the phase after the stream's.
+    Phased,
+    /// The plan fails as transient, which a retry may mend.
+    Transient,
 }
 
 /// Everything one scripted source does and observes.
@@ -183,6 +190,11 @@ impl Script {
     pub(crate) fn fail(self, fault: Fault) -> Self {
         self.faults.lock().push(fault);
         self
+    }
+
+    /// How the source plans the stream at `index`: as the stream says, or as the script does.
+    fn planning_of(&self, index: usize) -> Planning {
+        self.streams[index].planning.unwrap_or(self.planning)
     }
 
     /// Registers the script as `name` and connects a source that follows it.
@@ -289,6 +301,14 @@ impl ReadStream<ScriptSource> for Scripted {
         }
     }
 
+    async fn plan(&self, source: &ScriptSource, state: &StreamState) -> Result<PartitionPlan> {
+        let planned = PartitionPlan::from(self.partitions(source, state).await?);
+        Ok(match source.script.planning_of(self.index) {
+            Planning::Phased => planned.phase(state.phase + 1),
+            _ => planned,
+        })
+    }
+
     async fn partitions(
         &self,
         source: &ScriptSource,
@@ -300,9 +320,13 @@ impl ReadStream<ScriptSource> for Scripted {
         if !wait.is_zero() {
             tokio::time::sleep(wait).await;
         }
-        let planning = source.script.planning;
+        let planning = source.script.planning_of(self.index);
         if planning == Planning::Fails {
             return Err(ConnectorError::data("planning failed"));
+        }
+        if planning == Planning::Transient {
+            let kind = ConnectorErrorKind::Transient;
+            return Err(ConnectorError::new(kind, "planning failed for now"));
         }
         let count = source.script.streams[self.index].rows.len();
         let named = (0..count).chain((planning == Planning::Twice).then_some(0));

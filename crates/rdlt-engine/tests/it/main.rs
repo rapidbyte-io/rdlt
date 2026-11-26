@@ -42,6 +42,7 @@ mod phases;
 mod placement;
 mod planned;
 mod recorded;
+mod refused;
 mod replanning;
 mod reserved;
 mod reset;

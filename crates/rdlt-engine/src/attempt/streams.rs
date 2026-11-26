@@ -3,6 +3,7 @@
 
 mod prepare;
 mod reads;
+mod unprepared;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -15,10 +16,12 @@ use rdlt_connector::{
 
 use self::prepare::prepare;
 use self::reads::{Partitioned, Read, Sourced, read, sourced};
+use self::unprepared::{keying, path, refusal};
 use super::check::{check_excluded, check_stream, check_transformed};
-use super::{Planned, RunContext, sequences, together, within_partition_limit};
+use super::sequences::Keying;
+use super::{Planned, RunContext, together, within_partition_limit};
 use crate::coordinator::{FullRead, Phases, StreamRun, Template};
-use crate::error::{Error, ErrorKind, codes};
+use crate::error::{Error, codes};
 use crate::limits::PLANS_AT_ONCE;
 use crate::naming::Naming;
 use crate::normalize::Shape;
@@ -42,30 +45,29 @@ impl<'a> Planning<'a> {
     /// destination, then their partitions planned by the source all together, [`PLANS_AT_ONCE`]
     /// at most at once, then, in plan order, each one's table prepared and its partitions taken.
     ///
-    /// The source plans no stream the checks refuse, nor any after it: the streams before it are
-    /// planned and prepared, and its refusal is returned unless one of them fails. The first
-    /// error in plan order is returned, whichever failed first, and no stream after it changes a
-    /// table. Each stream's read is chosen in plan order before any plan starts, as a new full
-    /// read draws its generation. The partitions the streams read at once are counted as their
-    /// plans arrive: a plan that would start once they are past the limit is refused unmade, and
-    /// streams past it change no table.
+    /// A failure no retry mends that is known before any table is prepared changes no table. A
+    /// stream the checks refuse fails the run before the source plans any. Once every plan has
+    /// arrived, and before any table is prepared, so does, in this order: the partitions the
+    /// streams read at once past the limit, counted as the plans arrive so that a plan that would
+    /// start past it is not made; the first read in plan order refused as configured, or whose plan
+    /// failed with an error no retry mends, which is any its source answers but a transient or
+    /// rate-limited one, and the engine's refusal of it; the first load in plan order its table's
+    /// record refuses. A plan the source fails transiently, or whose wait the engine ends, is
+    /// returned in plan order once the tables of the streams before it, and its own, are prepared,
+    /// as the retry prepares the same tables. A refusal met as a stream's table is prepared, as of
+    /// a declared schema its policy refuses, comes once the tables of the streams before it are
+    /// prepared. Each stream's read is chosen in plan order before any plan starts, as a new full
+    /// read draws its generation.
     pub(super) async fn streams(
         &mut self,
         plans: &[StreamPlan],
         tables: &Tables,
     ) -> Result<Vec<Planned>, Error> {
         let mut accepted = Vec::with_capacity(plans.len());
-        let mut refused = None;
         for plan in plans {
-            match checked(&self.capabilities, &self.context.plan, plan, self.catalog) {
-                Ok(checked) => accepted.push(checked),
-                Err(error) => {
-                    refused = Some(error);
-                    break;
-                }
-            }
+            let checked = checked(&self.capabilities, &self.context.plan, plan, self.catalog)?;
+            accepted.push(checked);
         }
-        let plans = &plans[..accepted.len()];
         let reads: Vec<Read> = plans
             .iter()
             .map(|plan| read(self.context, plan, self.state))
@@ -76,26 +78,37 @@ impl<'a> Planning<'a> {
             .zip(reads)
             .map(|(plan, read)| sourced(context, plan, read, &reading))
             .collect();
-        let sourced = together::in_order(sourcing, PLANS_AT_ONCE).await;
+        let mut sourced = together::in_order(sourcing, PLANS_AT_ONCE).await;
         within_partition_limit(reading.load(Ordering::SeqCst))?;
-        let mut planned = Vec::with_capacity(plans.len());
-        for ((plan, checked), sourced) in plans.iter().zip(accepted).zip(sourced) {
-            planned.push(self.stream(plan, checked, tables, sourced).await?);
+        if let Some(refused) = refusal(&mut sourced) {
+            return Err(refused);
         }
-        refused.map_or(Ok(planned), Err)
+        let keyings: Vec<Option<(TablePath, Keying)>> = plans
+            .iter()
+            .zip(&accepted)
+            .map(|(plan, checked)| keying(plan, checked, tables))
+            .collect::<Result<_, _>>()?;
+        let mut planned = Vec::with_capacity(plans.len());
+        let streams = plans.iter().zip(accepted).zip(sourced).zip(keyings);
+        for (((plan, checked), sourced), keying) in streams {
+            let stream = self
+                .stream(plan, (checked, keying), tables, sourced)
+                .await?;
+            planned.push(stream);
+        }
+        Ok(planned)
     }
 
-    /// Prepares the table of `plan`, as `checked` accepted it, and takes the partitions
-    /// `sourced` planned.
+    /// Prepares the table of `plan`, as `checked` accepted it, to load as `keying` says, and
+    /// takes the partitions `sourced` planned.
     ///
     /// The table keeps its committed identifier and names; a new one gets a free identifier. A
     /// declared schema, without the columns the stream excludes, is resolved like a batch, so it
-    /// creates the table or changes it under the stream's policy before anything is read. A
-    /// stream whose read is refused as configured changes no table, as no retry mends it.
+    /// creates the table or changes it under the stream's policy before anything is read.
     async fn stream(
         &mut self,
         plan: &StreamPlan,
-        checked: Checked<'a>,
+        (checked, keying): (Checked<'a>, Option<(TablePath, Keying)>),
         tables: &Tables,
         sourced: Sourced,
     ) -> Result<Planned, Error> {
@@ -113,19 +126,6 @@ impl<'a> Planning<'a> {
         };
         let (resolver, table, model) =
             self.table(plan, spec, &key, generation, tables, shape.is_some())?;
-        // Refused before the table changes, and recorded by the attempt's first commit.
-        let recorded = tables.recorded_table(&table.path);
-        let lineage = if shape.is_some() {
-            LineageColumns::Root
-        } else {
-            LineageColumns::None
-        };
-        let sequences = sequences::to_record(plan, recorded, &key, spec.change_time(), lineage)?
-            .map(|keying| (table.path.clone(), keying));
-        let partitioned = match partitioned {
-            Err(refused) if refused.kind() == ErrorKind::Config => return Err(refused),
-            partitioned => partitioned,
-        };
         let index = tables.add_normalized(resolver, &table, model, shape.clone())?;
         prepare(tables, index, declared.as_ref(), shape.as_ref()).await?;
         let partitioned = partitioned?;
@@ -140,7 +140,7 @@ impl<'a> Planning<'a> {
             partitioned,
             stage,
         );
-        planned.stream.sequences = sequences;
+        planned.stream.sequences = keying;
         Ok(planned)
     }
 
@@ -156,9 +156,7 @@ impl<'a> Planning<'a> {
         normalized: bool,
     ) -> Result<(Resolver, TableRef, Model), Error> {
         let name = plan.name();
-        let path = TablePath::new([name.to_string()]).map_err(|error| {
-            Error::internal(format!("stream {name} has no valid table path: {error}"))
-        })?;
+        let path = path(plan)?;
         let mut model = Model::from_state(tables.recorded_table(&path), name, &path)?;
         let physical = tables.name(&path, &self.naming)?;
         let lineage = if normalized {
