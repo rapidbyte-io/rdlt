@@ -237,6 +237,92 @@ fn transient(message: &str) -> ConnectorError {
     ConnectorError::new(ConnectorErrorKind::Transient, message)
 }
 
+/// A source whose plans are `plans`' in turn, and which answers no plan past them.
+#[derive(Default)]
+struct Planned {
+    plans: Mutex<VecDeque<rdlt_connector::PartitionPlan>>,
+}
+
+impl Planned {
+    fn new(plans: impl IntoIterator<Item = rdlt_connector::PartitionPlan>) -> Self {
+        Self {
+            plans: Mutex::new(plans.into_iter().collect()),
+        }
+    }
+}
+
+impl Source for Planned {
+    fn check(&self) -> BoxFuture<'_, Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn discover(&self) -> BoxFuture<'_, Result<Catalog>> {
+        Box::pin(async { Err(ConnectorError::internal("unused")) })
+    }
+
+    fn plan<'a>(
+        &'a self,
+        _stream: &'a StreamName,
+        _state: &'a StreamState,
+    ) -> BoxFuture<'a, Result<rdlt_connector::PartitionPlan>> {
+        let next = self.plans.lock().pop_front();
+        Box::pin(async move {
+            match next {
+                Some(plan) => Ok(plan),
+                None => std::future::pending().await,
+            }
+        })
+    }
+
+    fn read(&self, _request: ReadRequest, _sink: PartitionSink) -> BoxFuture<'_, Result<()>> {
+        Box::pin(async { Err(ConnectorError::internal("unused")) })
+    }
+
+    fn committed<'a>(
+        &'a self,
+        _stream: &'a StreamName,
+        _cursors: &'a [(PartitionId, Cursor)],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// A change stream read in phases, reading nothing yet, in phase 0 of partitions `named`.
+fn phased(named: &[&str]) -> StreamRun {
+    let mut changes = stream(WriteMode::Append, None, 0);
+    changes.named = named
+        .iter()
+        .map(|id| PartitionId::parse(*id).unwrap())
+        .collect();
+    changes.phases = Some(super::Phases {
+        phase: 0,
+        reading: std::collections::BTreeMap::new(),
+        committed: std::collections::BTreeMap::new(),
+        begun: None,
+        settled: false,
+        template: super::Template {
+            table: 0,
+            read: rdlt_connector::ReadMode::Cdc,
+            on_demand: false,
+            changes: Some(crate::partition::ChangeMode {
+                merge: false,
+                deletes: crate::plan::DeleteMode::Hard,
+                truncates: crate::plan::OnTruncate::Apply,
+                partial_updates: false,
+            }),
+            reset_retention: false,
+            exclude: rdlt_connector::Exclusion::default(),
+            stage: None,
+        },
+    });
+    changes
+}
+
+/// A partition of id `id` that ends.
+fn bounded(id: &str) -> rdlt_connector::Partition {
+    rdlt_connector::Partition::new(PartitionId::parse(id).unwrap())
+}
+
 /// A coordinator and the handles a test drives it through.
 struct Harness {
     progress: mpsc::UnboundedSender<Progress>,
