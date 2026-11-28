@@ -46,8 +46,9 @@ processes, with real files, sockets and child processes.
     a run reaches, for a log that forgets and one that reads again: the next run starts at the
     committed cursor, which a source that forgets serves from as one that reads again does.
 
-  The next run must load the table exactly as the reference models say. A point that no longer
-  crashes a run fails the sweep.
+  The next run must load the table exactly as the reference models say, in one attempt: nothing
+  it calls fails, so an attempt it needs more than one for is a recovery that tripped on what the
+  crash left. A point that no longer crashes a run fails the sweep.
 - **The kill matrix** runs the harness in a process group of its own, holding a kilobyte of
   batches so its source waits for commits, its reads in flight across them.
   - It kills the harness where it waits after a read or commit drawn from a seed
@@ -64,8 +65,8 @@ processes, with real files, sockets and child processes.
   - A run the test gives up on is killed with its process group, so a failure leaves nothing
     running.
 
-  After each, the killed pipeline runs again once, and that run must succeed; every row lands
-  once and every process of the group is gone within ten seconds.
+  After each, the killed pipeline runs again once, and that run must succeed in one attempt;
+  every row lands once and every process of the group is gone within ten seconds.
   Remote connectors are left to the `K` clauses, which sever their connections (ADR 0022).
 - **Where they run.** A test target of the engine, `crashes`, needing `failpoints`: every
   `just test` runs it, on Linux and macOS, and `just crashes` rebuilds the harness first.
