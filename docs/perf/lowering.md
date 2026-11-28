@@ -13,7 +13,8 @@ reserves for it.
   tests share):
   - `append_native`: the ten mixed columns of the passthrough bench, each stored as it arrives.
   - `append_text`: the same and a UUID column, into a destination storing every column as text.
-  - `merge_unique`, `merge_duplicates`: a merge by `id`, keys unique, or each held by two rows.
+  - `merge_unique`, `merge_duplicates`: a merge by `id`, keys unique, or each held by two rows,
+    in a fixed scatter: a merge sorts its keys, which costs least where they arrive in order.
   - `history`: a history table of 50 columns whose versions begin at the instants of `at`.
   - `changes`: a change stream merged by key, 200 columns, each update flagging one column
     unchanged; each run splits the change batch and prepares it, as the write path does.
@@ -60,14 +61,15 @@ not built: rendering is what these cases spend.
 Intel Core Ultra X7 358H, 2026-10-12, this change on `8b05f0a7`, governor `powersave` with
 energy preference `performance`, one-minute load average 0.44-1.75 and five-minute 1.09-2.58 at
 the start of each round; criterion's estimate, the median of five rounds and their range, and how
-many rounds fall within ±3 % of the median.
+many rounds fall within ±3 % of the median. The merge rows hold no figures: their keys arrive in a
+fixed scatter, and no run of that input is recorded yet.
 
 | Case | Time a batch | Rounds within ±3 % | Rows a second | Instructions a cycle | A row | A batch |
 |---|---|---|---|---|---|---|
 | `append_native` | 1.46 µs (1.44-1.49 µs) | 5 of 5 | 44.9 G | 1.68 | 0 allocations, 0 bytes | 9 allocations, 928 bytes |
 | `append_text` | 20.20 ms (19.96-21.37 ms) | 4 of 5 | 3.25 M | 5.38 | 0.001 allocations, 264 bytes | 88 allocations, 17.3 MB |
-| `merge_unique` | 502 µs (493-510 µs) | 5 of 5 | 131 M | 6.00 | 0.001 allocations, 45 bytes | 50 allocations, 2.96 MB |
-| `merge_duplicates` | 4.85 ms (4.73-4.98 ms) | 5 of 5 | 13.5 M | 4.59 | 0.001 allocations, 84 bytes | 88 allocations, 5.52 MB |
+| `merge_unique` | | | | | | |
+| `merge_duplicates` | | | | | | |
 | `history` | 138.6 ms (137.2-145.0 ms) | 4 of 5 | 473 k | 3.54 | 0.006 allocations, 74 bytes | 372 allocations, 4.86 MB |
 | `changes` | 1.75 ms (1.74-1.89 ms) | 4 of 5 | 37.5 M | 5.74 | 0.007 allocations, 22 bytes | 440 allocations, 1.41 MB |
 | `split_json` | 13.88 ms (13.36-14.54 ms) | 3 of 5 | 4.72 M | 3.77 | 7.570 allocations, 1 223 bytes | 496 138 allocations, 80.2 MB |
@@ -81,8 +83,6 @@ Allocation counts are the same in every round. One CPU is busy throughout every 
   columns sliced.
 - A text append allocates 88 times a batch and not at all a row: each text column is built into
   one buffer sized by the cost model, and the same columns stored natively take 9.
-- A merge compacts to its newest rows in 50 allocations a batch when its keys are unique and 88
-  when each is held twice, and `merge_unique` runs six instructions a cycle.
 - `split_json` allocates most, 7.6 allocations a row; every other case makes under one
   allocation in a hundred rows.
 - The temporal cases allocate a batch, not a row: `one_bad_value` nulls its one value in 311
