@@ -129,6 +129,47 @@ const NESTING: [Keyword; 18] = [
     Keyword::TRY_CONVERT,
 ];
 
+/// The words of a set operation, after which a query begins.
+const SET_OPERATIONS: [Keyword; 4] = [
+    Keyword::UNION,
+    Keyword::EXCEPT,
+    Keyword::INTERSECT,
+    Keyword::MINUS,
+];
+
+/// Words that may stand between a set operation's word and the query it begins, as in
+/// `UNION ALL BY NAME SELECT`.
+const QUANTIFIERS: [Keyword; 4] = [Keyword::ALL, Keyword::DISTINCT, Keyword::BY, Keyword::NAME];
+
+/// Whether `tokens` begin a query beyond their first word: a `SELECT` after a parenthesis, or
+/// after a set operation's word and its quantifiers.
+///
+/// sqlparser reads each parenthesised table as a query and, where that fails, as a join, so a
+/// query within a nest of them is read again for each level around it, and the nests within
+/// that query again with it, past any budget, as it need read no operand: two such queries in
+/// 280 bytes took two seconds to refuse, three took 37. No admitted query holds another, and
+/// sqlparser reads a `SELECT` as a name, as in `AS select` or `input.select`, only where no
+/// query begins.
+pub(crate) fn another_query(tokens: &[TokenWithSpan]) -> bool {
+    let mut opened = false;
+    for token in tokens.iter().map(|token| &token.token) {
+        if spaced(token) {
+            continue;
+        }
+        let keyword = match token {
+            Token::Word(word) => word.keyword,
+            _ => Keyword::NoKeyword,
+        };
+        if opened && keyword == Keyword::SELECT {
+            return true;
+        }
+        opened = matches!(token, Token::LParen | Token::RParen)
+            || SET_OPERATIONS.contains(&keyword)
+            || (opened && QUANTIFIERS.contains(&keyword));
+    }
+    false
+}
+
 impl Dialect for Guarded {
     fn dialect(&self) -> TypeId {
         TypeId::of::<GenericDialect>()

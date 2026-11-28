@@ -16,7 +16,7 @@ use parking_lot::Mutex;
 use rdlt_engine::{Bound, Transform, TransformError, TransformStep};
 
 use crate::contain::contained;
-use crate::dialect::{Guarded, Refused};
+use crate::dialect::{Guarded, Refused, another_query};
 use crate::error::{SqlError, SqlErrorKind};
 use crate::limits::{
     PARSER_DEPTH, PLANS, SQL_BYTES, SQL_CALL_DEPTH, SQL_CONDITION_DEPTH, SQL_DEPTH,
@@ -152,9 +152,13 @@ impl Sql {
 /// The query `tokens` hold, a statement of their own, and whether it filters; refused where it
 /// is not a query a SQL transform may hold.
 ///
-/// The parser reads it within a budget, and its depth and the conditions its `CASE`s lie within
-/// are measured on the tree before anything else reads it.
+/// Text that begins another query is refused before the parser reads it; the parser reads the
+/// rest within a budget, and its depth and the conditions its `CASE`s lie within are measured on
+/// the tree before anything else reads it.
 fn read(tokens: Vec<TokenWithSpan>) -> Result<(Statement, bool), SqlError> {
+    if another_query(&tokens) {
+        return Err(shape::shape("a nested query or a set operation"));
+    }
     let dialect = Guarded::reading(&tokens);
     let parsed = Parser::new(&dialect)
         .with_recursion_limit(PARSER_DEPTH)

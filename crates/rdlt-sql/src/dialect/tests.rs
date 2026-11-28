@@ -463,3 +463,85 @@ fn a_run_of_any_keyword_at_the_text_s_limit_is_refused_within_its_budget() {
         refused_within_budget(broken(&format!("{word} "), SQL_BYTES));
     }
 }
+
+/// `levels` opening parentheses.
+fn opened(levels: usize) -> String {
+    "(".repeat(levels)
+}
+
+/// `text` refused as beginning another query, which only the check before the parser refuses so.
+fn refused_as_another_query(text: &str) {
+    let refused = Sql::parse(text).unwrap_err();
+    assert_eq!(refused.kind(), SqlErrorKind::Shape, "{text}");
+    assert!(
+        refused
+            .to_string()
+            .starts_with("a nested query or a set operation"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn a_query_within_a_nest_of_tables_is_refused_before_it_is_read() {
+    // Each read again for every level of the nests around it: the parser took two seconds to
+    // refuse each of the first three, and 37 to refuse the fourth.
+    for text in [
+        format!(
+            "SELECT * FROM {}SELECT * FROM {}~x",
+            opened(85),
+            opened(165)
+        ),
+        format!("DELETE FROM {}SELECT * FROM {}~x", opened(85), opened(165)),
+        format!(
+            "SELECT (SELECT max(n) FROM {}SELECT max(n) FROM {}~n) AS x FROM input",
+            opened(60),
+            opened(140)
+        ),
+        format!(
+            "SELECT * FROM {}SELECT * FROM {}SELECT * FROM {}~x",
+            opened(60),
+            opened(60),
+            opened(125)
+        ),
+        format!(
+            "SELECT n FROM {}input{}",
+            "(SELECT n FROM ".repeat(100),
+            ")".repeat(100)
+        ),
+    ] {
+        refused_as_another_query(&text);
+    }
+}
+
+#[test]
+fn a_select_is_refused_wherever_it_begins_another_query() {
+    for text in [
+        "(SELECT n FROM input)",
+        "SELECT n FROM (SELECT n FROM input)",
+        "SELECT (SELECT 1) AS x FROM input",
+        "SELECT n FROM input WHERE n IN (/* a list */ SELECT n FROM input)",
+        "WITH x AS (TABLE input) SELECT n FROM x",
+        "SELECT n FROM input UNION SELECT n FROM input",
+        "SELECT n FROM input EXCEPT DISTINCT SELECT n FROM input",
+        "SELECT n FROM input INTERSECT ALL SELECT n FROM input",
+        "SELECT n FROM input MINUS SELECT n FROM input",
+        "SELECT n FROM input UNION ALL BY NAME SELECT n FROM input",
+    ] {
+        refused_as_another_query(text);
+    }
+}
+
+#[test]
+fn select_is_still_read_as_a_name_where_no_query_begins() {
+    for text in [
+        "SELECT n AS select FROM input",
+        "SELECT select FROM input",
+        "SELECT (n) AS select FROM input",
+        "SELECT input.select FROM input",
+        "SELECT n FROM input AS select",
+        "SELECT n AS x FROM input WHERE select = 1",
+        "SELECT \"select\" FROM input",
+    ] {
+        assert!(Sql::parse(text).is_ok(), "{text}");
+    }
+}

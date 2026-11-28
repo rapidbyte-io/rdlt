@@ -350,13 +350,3 @@ fn a_long_but_flat_select_list_parses_on_a_small_stack() {
     let parsed = on_a_small_stack(move || Sql::parse(&text).map(|_| ()));
     assert_eq!(parsed, Ok(()));
 }
-
-#[test]
-fn a_nest_of_queries_the_parser_reads_whole_is_refused_for_its_shape() {
-    // A hundred derived tables take the parser twice as deep, past what any admitted query takes
-    // and short of the parser's limit, which refuses deeper text as too deep.
-    let tables = "(SELECT n FROM ".repeat(100);
-    let text = format!("SELECT n FROM {tables}input{}", ")".repeat(100));
-    let refused = Sql::parse(&text).unwrap_err();
-    assert_eq!(refused.kind(), SqlErrorKind::Shape, "{refused}");
-}
