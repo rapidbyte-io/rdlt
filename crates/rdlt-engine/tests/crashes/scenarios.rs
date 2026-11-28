@@ -11,14 +11,25 @@ use rdlt_connector_reference::changes::{ChangedStream, Row, Version, expected, h
 use rdlt_connector_reference::{files, sqlite};
 use serde_json::{Value, json};
 
-/// A pipeline the sweep crashes: its harness configuration in a directory, and the check of
-/// what the directory's destination holds.
+/// A pipeline the sweep crashes: its harness configuration in a directory, the check of what the
+/// directory's destination holds, and, for a source that keeps what it was told, of what that
+/// is.
 pub(crate) struct Scenario {
     pub(crate) name: &'static str,
     /// Whether its stream completes: a full read, publishing what it read at its last commit.
     pub(crate) completes: bool,
     config: fn(&Path) -> Value,
     verify: fn(&Path, &str),
+    told: Option<fn(&Path, Telling, &str)>,
+}
+
+/// Where a crash fell beside the telling of the last commit that landed to its source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Telling {
+    /// Before the source was told of it.
+    Before,
+    /// Once the source was told of it.
+    After,
 }
 
 impl Scenario {
@@ -60,6 +71,14 @@ impl Scenario {
     pub(crate) fn verify(&self, dir: &Path, case: &str) {
         (self.verify)(dir, &format!("{}: {case}", self.name));
     }
+
+    /// Checks what `dir`'s source was told of what its destination holds, after a crash
+    /// `telling` it of the last commit that landed, where the source keeps it.
+    pub(crate) fn told(&self, dir: &Path, telling: Telling, case: &str) {
+        if let Some(told) = self.told {
+            told(dir, telling, &format!("{}: {case}", self.name));
+        }
+    }
 }
 
 /// The harness configuration of a stream read as `read` and written as `write`, from `source`
@@ -99,6 +118,7 @@ pub(crate) fn replayable_log() -> Scenario {
 pub(crate) fn log_ending_done() -> Scenario {
     Scenario {
         completes: false,
+        told: Some(told_of_log),
         name: "a log whose partition ends done",
         config: |dir| {
             let source = json!({ "kind": "log", "config": {
@@ -132,6 +152,7 @@ pub(crate) fn log_ending_done() -> Scenario {
 fn log_of<const MESSAGES: i64, const REPLAYABLE: bool>(name: &'static str) -> Scenario {
     Scenario {
         completes: false,
+        told: Some(told_of_log),
         name,
         config: |dir| {
             let source = json!({ "kind": "log", "config": {
@@ -229,6 +250,7 @@ fn forgetting_orders<const KEYS: u64, const CHANGES: u64>() -> ChangedStream {
 fn forgetting_changes_of<const KEYS: u64, const CHANGES: u64>(name: &'static str) -> Scenario {
     Scenario {
         completes: false,
+        told: None,
         name,
         config: |dir| {
             let stream = json!({ "name": "orders", "read": "cdc", "write": "merge" });
@@ -267,6 +289,7 @@ fn forgetting_changes_of<const KEYS: u64, const CHANGES: u64>(name: &'static str
 pub(crate) fn replaced() -> Scenario {
     Scenario {
         completes: true,
+        told: None,
         name: "a full read replaced",
         config: |dir| {
             let source = json!({ "kind": "generator", "config": {
@@ -291,6 +314,7 @@ pub(crate) fn replaced() -> Scenario {
 pub(crate) fn kept_history() -> Scenario {
     Scenario {
         completes: false,
+        told: None,
         name: "a history",
         config: |dir| {
             let stream = json!({ "name": "orders", "read": "cdc", "write": "history" });
@@ -330,6 +354,58 @@ pub(crate) fn kept_history() -> Scenario {
             versions.sort();
             assert_eq!(versions, history(4, &orders(true, true), false), "{case}");
         },
+    }
+}
+
+/// Each partition of the log in `dir` by where its table holds it to: the offset after its last
+/// row there.
+fn held_of_log(dir: &Path) -> BTreeMap<String, i64> {
+    let batches = sqlite::published(dir.join("out.db"), "events").expect("the table reads");
+    let mut held = BTreeMap::new();
+    for batch in &batches {
+        let (partitions, offsets) = (text(batch, "partition"), ints(batch, "offset"));
+        for (partition, offset) in partitions.into_iter().zip(offsets) {
+            let (partition, offset) = (partition.expect("a partition"), offset.expect("an offset"));
+            let next = held.entry(partition).or_insert(0);
+            *next = (*next).max(offset + 1);
+        }
+    }
+    held
+}
+
+/// Each partition of the log in `dir` by the position its source was last told.
+fn kept_of_log(dir: &Path) -> BTreeMap<String, i64> {
+    let Ok(kept) = std::fs::read(dir.join("events.group")) else {
+        return BTreeMap::new();
+    };
+    let kept: Vec<(String, String, i64)> =
+        serde_json::from_slice(&kept).expect("the group file lists its positions");
+    kept.into_iter()
+        .map(|(_, partition, offset)| (partition, offset))
+        .collect()
+}
+
+/// Checks that the log in `dir` was told, of what its table holds, all of it once a crash fell
+/// after the telling of the last commit that landed, and less before it; never more.
+///
+/// The check takes each commit a run tells to carry rows and to end each partition it read on a
+/// checkpoint, so that what the source is told of a commit is where the table holds each
+/// partition to.
+fn told_of_log(dir: &Path, telling: Telling, case: &str) {
+    let (held, kept) = (held_of_log(dir), kept_of_log(dir));
+    let within = kept
+        .iter()
+        .all(|(partition, at)| held.get(partition).is_some_and(|held| at <= held));
+    assert!(within, "{case}: the source was told {kept:?} of {held:?}");
+    match telling {
+        Telling::After => assert_eq!(
+            kept, held,
+            "{case}: the source was not told what landed, or the commit did not end on a checkpoint"
+        ),
+        Telling::Before => assert_ne!(
+            kept, held,
+            "{case}: the source was told of the commit before its telling"
+        ),
     }
 }
 
