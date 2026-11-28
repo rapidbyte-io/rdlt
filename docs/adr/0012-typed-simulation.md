@@ -67,8 +67,10 @@ every stored cell by type.
   neither faults nor disruptions, less often than they succeeded, as a run reads each of its
   streams in full once at most, whatever its attempts, but once more where a reset races a run,
   ending the read it had completed, which it reads anew. Where no run was disrupted and no fault
-  injected, the runs' reports must count exactly the rows and values the policy discarded, and on
-  every other seed no more.
+  injected, the runs' reports must count exactly the rows each stream's tables took as the
+  destination published them, a report's receipts the rows of its streams, and the rows and values
+  the policy discarded, and on every other seed no more discarded. A receipt counts the bytes the
+  destination holds of the rows it publishes.
 - **Each write goes through a table writer of the schema version it was lowered for.** A table writer's
   `TableRef` names the version of the batches it writes, as the contract's "the schema version
   writes follow" asks, even across a schema change within an attempt; a flush reaches only the

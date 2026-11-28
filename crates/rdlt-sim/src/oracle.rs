@@ -6,6 +6,7 @@ mod attempts;
 mod changes;
 mod churn;
 mod config;
+mod counted;
 mod events;
 mod expected;
 mod faulty;
@@ -35,7 +36,7 @@ use rdlt_engine::{Env as _, Report};
 use rdlt_wire::Limits;
 
 use crate::canary::Canary;
-use crate::destination::{Digest, committed_next, reads_in_progress};
+use crate::destination::{Digest, committed_next, published_rows, reads_in_progress};
 use crate::env::SimEnv;
 use crate::network::{Net, Peers, Serving, run_networked};
 use crate::placing::Placing;
@@ -49,6 +50,7 @@ use attempts::{PIPELINES, faulted, kept_to_the_protocol, plan};
 pub use changes::check_changes;
 use churn::{Swapping, swapping};
 use config::{config, endless, growth, pressed, waited};
+use counted::check_counted;
 use events::Runs;
 use expected::Discards;
 use faulty::Faulty;
@@ -363,10 +365,11 @@ impl Simulation {
     /// A phase converges once a run of each pipeline has succeeded and no full read is left half
     /// done, so each full read the model counts is complete and none lands in a later phase. The
     /// first four to sixteen runs have faults and disruptions where the seed has them, the rest
-    /// none.
+    /// none. Where the runs' reports are complete, they count what the destination published.
     async fn converge(&mut self, phase: usize, rng: &mut SplitMix64) -> (Vec<Report>, bool) {
         let (seed, features) = (self.seed, self.world.workload.features);
         self.world.set_phase(phase);
+        let before = published_rows(&self.world);
         let (mut runs, mut failure) = (0, None);
         let mut succeeded = vec![false; self.world.workload.pipelines];
         let mut reports = Vec::new();
@@ -411,6 +414,9 @@ impl Simulation {
                 runs < 32,
                 "seed {seed}: phase {phase} did not converge; the last error was {failure:?}"
             );
+        }
+        if features.reports_complete() {
+            check_counted(&self.world, &before, &reports, (phase, seed));
         }
         (reports, false)
     }

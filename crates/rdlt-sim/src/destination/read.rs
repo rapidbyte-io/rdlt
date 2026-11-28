@@ -105,6 +105,11 @@ pub(crate) fn complete(
     completed.or_default().insert(generation);
 }
 
+/// The rows every commit so far published, by the stream whose table, or child table, took them.
+pub(crate) fn published_rows(world: &World) -> BTreeMap<String, u64> {
+    world.store.lock().rows_published.clone()
+}
+
 /// The committed resume offset of a partition: `u64::MAX` once it is done.
 pub(crate) fn committed_next(
     world: &World,

@@ -33,6 +33,9 @@ pub(crate) struct Store {
     landed: BTreeMap<(StreamName, PartitionId), u64>,
     /// Tries of commits answered transiently whose transactions still run.
     pub(super) running: Vec<Running>,
+    /// The rows every commit so far published, by the stream whose table, or child table, took
+    /// them.
+    pub(super) rows_published: BTreeMap<String, u64>,
 }
 
 /// What the destination keeps for one pipeline.
@@ -235,6 +238,10 @@ impl Store {
         for segment in meta.segments.iter() {
             let staged = self.staged.remove(&(pipeline.clone(), segment));
             for staged in staged.unwrap_or_default() {
+                if let Some(stream) = self.stream_of(&staged.table) {
+                    let rows = u64::try_from(staged.rows.len()).unwrap_or(u64::MAX);
+                    *self.rows_published.entry(stream).or_default() += rows;
+                }
                 published.push((staged.table.clone(), staged.rows.clone()));
                 if staged.merge.is_some() {
                     continue;
@@ -257,6 +264,12 @@ impl Store {
         }
         self.finish(meta);
         Ok((published, reached))
+    }
+
+    /// The stream whose table, or child table, is named `physical`.
+    fn stream_of(&self, physical: &str) -> Option<String> {
+        let (path, _) = self.names.iter().find(|(_, named)| *named == physical)?;
+        path.segments().next().map(ToOwned::to_owned)
     }
 
     /// The merges of `meta`'s segments that `pipeline` staged into their merge tables, and of
