@@ -64,7 +64,8 @@ processes, with real files, sockets and child processes.
   - A run the test gives up on is killed with its process group, so a failure leaves nothing
     running.
 
-  After each, every row lands once and every process of the group is gone within ten seconds.
+  After each, the killed pipeline runs again once, and that run must succeed; every row lands
+  once and every process of the group is gone within ten seconds.
   Remote connectors are left to the `K` clauses, which sever their connections (ADR 0022).
 - **Where they run.** A test target of the engine, `crashes`, needing `failpoints`: every
   `just test` runs it, on Linux and macOS, and `just crashes` rebuilds the harness first.
