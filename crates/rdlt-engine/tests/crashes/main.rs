@@ -15,9 +15,10 @@ mod kills;
 mod scenarios;
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus};
+use std::process::{Command, ExitStatus, Stdio};
 
 use scenarios::Scenario;
+use serde_json::Value;
 
 /// How often a run passes a point, and so the hits the sweep crashes it at.
 #[derive(Clone, Copy)]
@@ -76,27 +77,46 @@ fn harness() -> PathBuf {
         .join("crash_run")
 }
 
-/// Runs the harness on `config`, crashing where `failpoints` says; its exit, and the commits it
-/// reported where it ran to its end.
-fn run(config: &Path, failpoints: Option<&str>) -> (ExitStatus, Option<u64>) {
+/// How a harness run ended: its exit, the lines it told, and what it wrote to its errors.
+struct Ran {
+    status: ExitStatus,
+    lines: Vec<String>,
+    stderr: String,
+}
+
+impl Ran {
+    /// The run's report, where it ran to its end.
+    fn report(&self) -> Option<Value> {
+        let last = self.lines.last()?;
+        serde_json::from_str(last).ok()
+    }
+
+    /// A count the run's report gives, where it ran to its end.
+    fn reported(&self, count: &str) -> Option<u64> {
+        self.report().and_then(|report| report[count].as_u64())
+    }
+}
+
+/// Runs the harness on `config`, crashing where `failpoints` says.
+fn run(config: &Path, failpoints: Option<&str>) -> Ran {
     let mut command = Command::new(harness());
     command.arg(config).env_remove("FAILPOINTS");
     if let Some(failpoints) = failpoints {
         command.env("FAILPOINTS", failpoints);
     }
-    command
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null());
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
     // In a group of its own, killed when this test's process ends however it ends.
     let harness = rdlt_testkit::process::guarded(&mut command).expect("the harness starts");
     let output = harness.wait_with_output().expect("the harness runs");
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let commits = stdout
+    let lines = String::from_utf8_lossy(&output.stdout)
         .lines()
-        .last()
-        .and_then(|report| serde_json::from_str::<serde_json::Value>(report).ok())
-        .and_then(|report| report["commits"].as_u64());
-    (output.status, commits)
+        .map(str::to_owned)
+        .collect();
+    Ran {
+        status: output.status,
+        lines,
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    }
 }
 
 /// Whether `status` is a crash: the process aborted.
@@ -111,23 +131,37 @@ fn crashes(scenario: &Scenario, failpoints: &[String], case: &str) {
     let dir = tempfile::tempdir().expect("a temporary directory");
     let config = scenario.write(dir.path());
     for failpoint in failpoints {
-        let (status, _) = run(&config, Some(failpoint));
+        let ran = run(&config, Some(failpoint));
         assert!(
-            crashed(status),
-            "{} {case}: {failpoint} did not crash the run: {status}",
-            scenario.name
+            crashed(ran.status),
+            "{} {case}: {failpoint} did not crash the run: {}",
+            scenario.name,
+            ran.status
         );
     }
     again(scenario, dir.path(), &config, case);
 }
 
 /// Runs `scenario` in `dir` cleanly after its crashes, and checks what it loaded.
+///
+/// The run takes one attempt: nothing it calls fails, and the destination holds what the crashed
+/// run's last commit left, which its open reads.
 fn again(scenario: &Scenario, dir: &Path, config: &Path, case: &str) {
-    let (status, _) = run(config, None);
+    let ran = run(config, None);
     assert!(
-        status.success(),
-        "{} {case}: the run again ended {status}",
-        scenario.name
+        ran.status.success(),
+        "{} {case}: the run again ended {}: {}",
+        scenario.name,
+        ran.status,
+        ran.stderr
+    );
+    let attempted = ran.reported("attempted");
+    assert_eq!(
+        attempted,
+        Some(1),
+        "{} {case}: the run again took more than an attempt: {:?}",
+        scenario.name,
+        ran.lines
     );
     scenario.verify(dir, case);
 }
@@ -139,9 +173,11 @@ fn at_commit(scenario: &Scenario, point: &str, hit: u64) -> bool {
     let dir = tempfile::tempdir().expect("a temporary directory");
     let config = scenario.write(dir.path());
     let case = format!("{point} at hit {hit}");
-    let (status, commits) = run(&config, Some(&failpoint(point, hit)));
-    if status.success() {
-        let commits = commits.expect("a run to its end reports its commits");
+    let ran = run(&config, Some(&failpoint(point, hit)));
+    if ran.status.success() {
+        let commits = ran
+            .reported("commits")
+            .expect("a run to its end reports its commits");
         assert!(
             commits < hit,
             "{} {case}: the run made {commits} commits and did not crash",
@@ -150,9 +186,11 @@ fn at_commit(scenario: &Scenario, point: &str, hit: u64) -> bool {
         return false;
     }
     assert!(
-        crashed(status),
-        "{} {case}: the run ended {status}",
-        scenario.name
+        crashed(ran.status),
+        "{} {case}: the run ended {}: {}",
+        scenario.name,
+        ran.status,
+        ran.stderr
     );
     again(scenario, dir.path(), &config, &case);
     true
@@ -249,14 +287,19 @@ fn a_log_is_told_every_position_through_a_crash_either_side_of_telling_it() {
 fn a_partition_that_ends_done_is_told_the_position_a_crash_kept_from_its_source() {
     let scenario = scenarios::log_ending_done();
     let dir = tempfile::tempdir().expect("a temporary directory");
-    let (status, commits) = run(&scenario.write(dir.path()), None);
+    let ran = run(&scenario.write(dir.path()), None);
     assert!(
-        status.success(),
-        "{}: a clean run ended {status}",
-        scenario.name
+        ran.status.success(),
+        "{}: a clean run ended {}: {}",
+        scenario.name,
+        ran.status,
+        ran.stderr
     );
     // The commit before the last records the checkpoint, and the last the partition done.
-    let checkpoint = commits.expect("a run to its end reports its commits") - 1;
+    let checkpoint = ran
+        .reported("commits")
+        .expect("a run to its end reports its commits")
+        - 1;
     for point in ["engine.ack.before", "engine.ack.after"] {
         let crashed = at_commit(&scenario, point, checkpoint);
         assert!(crashed, "{}: {point} crashed no run", scenario.name);

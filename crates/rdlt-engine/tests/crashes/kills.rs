@@ -197,7 +197,10 @@ fn orphans(connectors: &Arc<Mutex<Vec<u32>>>) -> bool {
 }
 
 /// Runs the harness on `config` once more, as the pipeline runs again after a kill: the run must
-/// succeed and leave no connector behind.
+/// succeed in one attempt and leave no connector behind.
+///
+/// Nothing the run calls fails, and nothing of the killed run lives on: the destination holds
+/// what its last commit left, which the open reads.
 fn recovered(config: &Path, context: &str) {
     let run = Watched::spawn(config);
     let connectors = run.connectors();
@@ -209,6 +212,15 @@ fn recovered(config: &Path, context: &str) {
     assert!(
         status.success(),
         "{context}: the run again ended {status}: {said}\n{lines:?}"
+    );
+    let report: Value = lines
+        .last()
+        .and_then(|line| serde_json::from_str(line).ok())
+        .expect("a report");
+    assert_eq!(
+        report["attempted"].as_u64(),
+        Some(1),
+        "{context}: the run again took more than an attempt: {lines:?}"
     );
 }
 
