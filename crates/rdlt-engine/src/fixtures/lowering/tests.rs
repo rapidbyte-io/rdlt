@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use arrow_array::cast::AsArray;
@@ -103,20 +104,49 @@ fn the_text_case_stores_every_column_as_text_and_the_native_one_as_it_arrives() 
     assert_eq!(view.lowered.iter().collect::<Vec<_>>(), types);
 }
 
+/// The values of the 64-bit integer column `name` of `batch`.
+fn integers(batch: &RecordBatch, name: &str) -> Vec<i64> {
+    let values = batch.column_by_name(name).unwrap();
+    values.as_primitive::<Int64Type>().values().to_vec()
+}
+
 #[test]
 fn a_merge_keeps_the_last_row_of_each_key() {
-    let (_, batch) = prepared(LoweringCase::MergeDuplicates);
-    let column = |name: &str| {
-        let values = batch.column_by_name(name).unwrap();
-        values.as_primitive::<Int64Type>().values().to_vec()
-    };
-    let mut ids = column("id");
-    // Key k is held by rows k and k + 32, whose values win.
-    for (id, a) in ids.iter().zip(column("a")) {
-        assert_eq!(a, (id + 32) * 7);
+    let (built, batch) = prepared(LoweringCase::MergeDuplicates);
+    let pushed = built.batch();
+    let last: BTreeMap<i64, i64> = integers(pushed, "id")
+        .into_iter()
+        .zip(integers(pushed, "a"))
+        .collect();
+    let kept: Vec<(i64, i64)> = integers(&batch, "id")
+        .into_iter()
+        .zip(integers(&batch, "a"))
+        .collect();
+    let mut kept_keys: Vec<i64> = kept.iter().map(|(id, _)| *id).collect();
+    kept_keys.sort_unstable();
+    assert_eq!(kept_keys, (0..32).collect::<Vec<_>>());
+    assert_eq!(kept.into_iter().collect::<BTreeMap<_, _>>(), last);
+}
+
+#[test]
+fn the_merge_cases_push_their_keys_in_no_order() {
+    for (case, keys) in [
+        (LoweringCase::MergeUnique, ROWS),
+        (LoweringCase::MergeDuplicates, ROWS / 2),
+    ] {
+        let ids = integers(Case::new(case, ROWS).batch(), "id");
+        // A merge sorts its keys, which costs least where they arrive in order.
+        let ascents = ids.windows(2).filter(|pair| pair[0] < pair[1]).count();
+        assert!(
+            ascents * 4 < ids.len() * 3,
+            "{case:?}: {ascents} of {} keys follow a smaller one: {ids:?}",
+            ids.len()
+        );
+        let mut held = ids;
+        held.sort_unstable();
+        held.dedup();
+        assert_eq!(held, (0..i64::from(keys)).collect::<Vec<_>>(), "{case:?}");
     }
-    ids.sort_unstable();
-    assert_eq!(ids, (0..32).collect::<Vec<_>>());
 }
 
 #[test]

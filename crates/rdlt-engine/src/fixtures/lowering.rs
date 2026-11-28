@@ -20,7 +20,7 @@ use rdlt_connector::{
     TablePath, TableRef, TableSchema, TimeUnit, TypeKind,
 };
 
-use super::events;
+use super::{events, events_of};
 #[cfg(test)]
 use crate::cost::{CHANGE_ROW, rendering};
 use crate::error::Error;
@@ -45,9 +45,9 @@ pub(crate) enum LoweringCase {
     AppendNative,
     /// The same and a column of UUIDs, into a destination that stores every column as text.
     AppendText,
-    /// A merge whose rows' keys are unique.
+    /// A merge whose rows' keys are unique, in no order.
     MergeUnique,
-    /// A merge whose rows each share their key with one other row.
+    /// A merge whose rows each share their key with one other row, in no order.
     MergeDuplicates,
     /// A history table of fifty columns whose versions begin at a column of instants.
     History,
@@ -235,9 +235,13 @@ impl Case {
             LoweringCase::AppendText => {
                 Made::append(with_column(&mixed, "uuid", LogicalType::Uuid, uuids(rows)))
             }
-            LoweringCase::MergeUnique => Made::keyed(WriteMode::Merge, Meta::Merged, mixed),
+            LoweringCase::MergeUnique => {
+                let batch = events_of(&scattered(rows), 10, 0);
+                Made::keyed(WriteMode::Merge, Meta::Merged, batch)
+            }
             LoweringCase::MergeDuplicates => {
-                let ids = (0..i64::from(rows)).map(|row| row % i64::from(rows / 2));
+                let half = i64::from(rows / 2);
+                let ids = scattered(rows).into_iter().map(|id| id % half);
                 let ids: ArrayRef = Arc::new(Int64Array::from_iter_values(ids));
                 let batch = replaced(&mixed, "id", LogicalType::Int64, ids);
                 Made::keyed(WriteMode::Merge, Meta::Merged, batch)
@@ -398,6 +402,14 @@ pub(crate) fn stamp() -> Stamp {
         segment: SegmentId(1),
         first_row: 0,
     }
+}
+
+/// The ids from 0 below `rows` in a fixed scatter, so a merge's sort of its keys meets them in no
+/// order, as keys drawn at random arrive.
+fn scattered(rows: u32) -> Vec<i64> {
+    let mut ids: Vec<i64> = (0..i64::from(rows)).collect();
+    ids.sort_by_key(|id| (id * 2_654_435_761) % 1_000_003);
+    ids
 }
 
 /// A stream of the table `events`.
