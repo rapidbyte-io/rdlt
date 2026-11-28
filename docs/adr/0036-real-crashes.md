@@ -48,7 +48,10 @@ processes, with real files, sockets and child processes.
 
   The next run must load the table exactly as the reference models say, in one attempt: nothing
   it calls fails, so an attempt it needs more than one for is a recovery that tripped on what the
-  crash left. A point that no longer crashes a run fails the sweep.
+  crash left. A point that no longer crashes a run fails the sweep, and so does a run that
+  crashes elsewhere: a run crashed at a point passed once a commit has told the commits landed
+  that the point's place in its commit holds, those before the hit's or up to it, and a log's
+  source holds the positions of the last of them only once the point is past their telling.
 - **The kill matrix** runs the harness in a process group of its own, holding a kilobyte of
   batches so its source waits for commits, its reads in flight across them.
   - It kills the harness where it waits after a read or commit drawn from a seed

@@ -17,7 +17,7 @@ mod scenarios;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 
-use scenarios::Scenario;
+use scenarios::{Scenario, Telling};
 use serde_json::Value;
 
 /// How often a run passes a point, and so the hits the sweep crashes it at.
@@ -44,28 +44,93 @@ enum Passed {
     Completing,
 }
 
-/// A crash point: its name, how often a run passes it, and which runs do.
+/// Where a point sits in its commit: what a run crashed there has landed, and told its source.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Window {
+    /// Before the commit lands: the commits before the hit's landed.
+    Unlanded,
+    /// Once the commit landed, before its source is told of it.
+    Untold,
+    /// Once the source was told of the landed commit.
+    Told,
+}
+
+/// A crash point: its name, how often a run passes it, which runs do, and where it sits.
 struct Point {
     name: &'static str,
     hits: Hits,
     passed: Passed,
+    window: Window,
 }
 
-const fn point(name: &'static str, hits: Hits, passed: Passed) -> Point {
-    Point { name, hits, passed }
+const fn point(name: &'static str, hits: Hits, passed: Passed, window: Window) -> Point {
+    Point {
+        name,
+        hits,
+        passed,
+        window,
+    }
 }
 
 /// Every durability step a fresh run passes, in the order a commit does.
 const POINTS: [Point; 8] = [
-    point("engine.flush.before", Hits::Commit, Passed::Always),
-    point("engine.flush.after", Hits::Commit, Passed::Always),
-    point("engine.complete.before", Hits::Once, Passed::Completing),
-    point("engine.commit.before", Hits::Landing, Passed::Always),
-    point("engine.commit.after", Hits::Landing, Passed::Always),
-    point("engine.complete.after", Hits::Once, Passed::Completing),
-    point("engine.ack.before", Hits::Commit, Passed::Always),
-    point("engine.ack.after", Hits::Commit, Passed::Always),
+    point(
+        "engine.flush.before",
+        Hits::Commit,
+        Passed::Always,
+        Window::Unlanded,
+    ),
+    point(
+        "engine.flush.after",
+        Hits::Commit,
+        Passed::Always,
+        Window::Unlanded,
+    ),
+    point(
+        "engine.complete.before",
+        Hits::Once,
+        Passed::Completing,
+        Window::Unlanded,
+    ),
+    point(
+        "engine.commit.before",
+        Hits::Landing,
+        Passed::Always,
+        Window::Unlanded,
+    ),
+    point(
+        "engine.commit.after",
+        Hits::Landing,
+        Passed::Always,
+        Window::Untold,
+    ),
+    point(
+        "engine.complete.after",
+        Hits::Once,
+        Passed::Completing,
+        Window::Untold,
+    ),
+    point(
+        "engine.ack.before",
+        Hits::Commit,
+        Passed::Always,
+        Window::Untold,
+    ),
+    point(
+        "engine.ack.after",
+        Hits::Commit,
+        Passed::Always,
+        Window::Told,
+    ),
 ];
+
+/// Where the point named `name` sits in its commit.
+fn window(name: &str) -> Window {
+    POINTS
+        .iter()
+        .find(|point| point.name == name)
+        .map_or_else(|| panic!("no crash point {name}"), |point| point.window)
+}
 
 /// The harness binary, built beside this test.
 fn harness() -> PathBuf {
@@ -166,9 +231,13 @@ fn again(scenario: &Scenario, dir: &Path, config: &Path, case: &str) {
     scenario.verify(dir, case);
 }
 
-/// Crashes a run of `scenario` at the `hit`th time it passes `point`, once a commit, then runs it
-/// cleanly and checks what it loaded; whether the run got there, as it must unless it made fewer
-/// commits than `hit`.
+/// Crashes a run of `scenario` at the `hit`th time it passes `point`, once a commit, checks it
+/// crashed there, then runs it cleanly and checks what it loaded; whether the run got there, as it
+/// must unless it made fewer commits than `hit`.
+///
+/// A run crashed there has told as many commits landed as the point's window holds, and its
+/// source was told the last of them only once the telling is behind the point: an abort elsewhere,
+/// or a point moved out of its window, fails the case.
 fn at_commit(scenario: &Scenario, point: &str, hit: u64) -> bool {
     let dir = tempfile::tempdir().expect("a temporary directory");
     let config = scenario.write(dir.path());
@@ -192,6 +261,30 @@ fn at_commit(scenario: &Scenario, point: &str, hit: u64) -> bool {
         ran.status,
         ran.stderr
     );
+    let window = window(point);
+    let landed = match window {
+        Window::Unlanded => hit - 1,
+        Window::Untold | Window::Told => hit,
+    };
+    let told = ran
+        .lines
+        .iter()
+        .filter(|line| line.starts_with("commit "))
+        .count();
+    assert_eq!(
+        u64::try_from(told).expect("a count"),
+        landed,
+        "{} {case}: the crashed run told other commits landed than the point's window holds: {:?}",
+        scenario.name,
+        ran.lines
+    );
+    if window != Window::Unlanded {
+        let telling = match window {
+            Window::Told => Telling::After,
+            Window::Unlanded | Window::Untold => Telling::Before,
+        };
+        scenario.told(dir.path(), telling, &case);
+    }
     again(scenario, dir.path(), &config, &case);
     true
 }
