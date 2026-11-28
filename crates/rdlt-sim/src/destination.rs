@@ -35,7 +35,7 @@ pub use cells::{Cells, Stored};
 pub(crate) use read::complete;
 pub use read::completions;
 pub(crate) use read::{Published, published_table, table_paths};
-pub(crate) use read::{committed_next, reads_in_progress, records};
+pub(crate) use read::{committed_next, published_rows, reads_in_progress, records};
 pub use store::Digest;
 use store::Staged;
 pub(crate) use store::Store;
@@ -254,11 +254,14 @@ fn land(
     world.reach_all(reached);
     store.apply(world, pipeline, meta);
     store.check_cursors(world, pipeline, &published, &held);
+    let stored = published.iter().flat_map(|(_, rows)| rows);
     let receipt = Receipt {
         key: meta.key,
         committed_at: UNIX_EPOCH,
         rows: published.iter().map(|(_, rows)| rows.len() as u64).sum(),
-        bytes: 0,
+        bytes: stored
+            .map(|row| row.row.get_array_memory_size() as u64)
+            .sum(),
     };
     store.pipelines.entry(pipeline.clone()).or_default().landed = Some(receipt.clone());
     Ok(receipt)

@@ -65,9 +65,11 @@ every stored cell by type.
   appended from full reads holds a copy for each read completed, and no stream's full read
   completes more often in a phase than its pipeline's runs started there, nor, on a seed with
   neither faults nor disruptions, less often than they succeeded, as a run reads each of
-  its streams in full once at most, whatever its attempts. Where no run
-  was disrupted and no fault injected, the runs' reports must count exactly the rows and values
-  the policy discarded, and on every other seed no more.
+  its streams in full once at most, whatever its attempts. Where no run was disrupted and no fault
+  injected, the runs' reports must count exactly the rows each stream's tables took as the
+  destination published them, a report's receipts the rows of its streams, and the rows and values
+  the policy discarded, and on every other seed no more discarded. A receipt counts the bytes the
+  destination holds of the rows it publishes.
 - **Each write goes through a table writer of the schema version it was lowered for.** A table writer's
   `TableRef` names the version of the batches it writes, as the contract's "the schema version
   writes follow" asks, even across a schema change within an attempt; a flush reaches only the
