@@ -133,6 +133,33 @@ fn a_drifting_corpus_drifts_in_one_row_of_four_thousand() {
 }
 
 #[test]
+fn a_sparse_corpus_carries_its_optional_key_third_in_one_row_of_ten_thousand() {
+    let per_push = NonZeroU64::new(10_000).unwrap();
+    let rows = Corpus::Sparse.rows(100_000, per_push).concat();
+    let mut tagged = Vec::new();
+    for (index, line) in std::str::from_utf8(&rows).unwrap().lines().enumerate() {
+        let row: serde_json::Value = serde_json::from_str(line).unwrap();
+        let Some(tag) = row.get("tag") else {
+            continue;
+        };
+        // After the row's id and name, before the rest of its columns.
+        let third = format!(r#"{{"id":{index},"name":"user-{index:07}","tag":""#);
+        assert!(line.starts_with(&third), "row {index}: {line}");
+        tagged.push((index, tag.as_str().unwrap().to_owned()));
+    }
+    let drawn = [
+        (43_547, "t96"),
+        (80_173, "t56"),
+        (81_169, "t89"),
+        (87_802, "t17"),
+        (90_384, "t63"),
+        (95_320, "t81"),
+        (95_902, "t44"),
+    ];
+    assert_eq!(tagged, drawn.map(|(index, tag)| (index, tag.to_owned())));
+}
+
+#[test]
 fn a_column_of_integers_drifting_to_strings_is_fitted_without_a_second_parse() {
     let pushes = Corpus::DriftScalar.pushes(4 << 20);
     let counts = crate::bench::shred_counted(&pushes, CHUNK_BYTES).unwrap();
