@@ -5,8 +5,9 @@
 //! Each connector leads a process group of its own, which the harness tells by its id as it
 //! spawns it; a run has left nothing behind once every group it told is empty.
 
+use std::fs::File;
 use std::io::{BufRead as _, BufReader};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -44,23 +45,26 @@ fn draw(state: &mut u64) -> u64 {
     mixed ^ (mixed >> 31)
 }
 
-/// A harness run, the lines it tells, and the process groups of the connectors it told it
-/// spawned.
+/// A harness run, the lines it tells, the file its errors go to, and the process groups of the
+/// connectors it told it spawned.
 struct Watched {
     child: Child,
     lines: mpsc::Receiver<String>,
+    stderr: PathBuf,
     connectors: Arc<Mutex<Vec<u32>>>,
 }
 
 impl Watched {
-    /// The harness on `config`.
+    /// The harness on `config`, its errors written beside it.
     fn spawn(config: &Path) -> Self {
+        let stderr = config.with_extension("stderr");
+        let errors = File::create(&stderr).expect("the harness's error file is created");
         let mut harness = Command::new(harness());
         harness
             .arg(config)
             .env_remove("FAILPOINTS")
             .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stderr(errors);
         // In a group of its own, killed when this test's process ends however it ends.
         let mut child = rdlt_testkit::process::guarded(&mut harness).expect("the harness starts");
         let stdout = child.stdout.take().expect("the harness's output");
@@ -80,6 +84,7 @@ impl Watched {
         Self {
             child,
             lines,
+            stderr,
             connectors,
         }
     }
@@ -112,6 +117,14 @@ impl Watched {
     fn ended(mut self) -> (ExitStatus, Vec<String>) {
         let status = self.child.wait().expect("the harness ends");
         (status, self.lines.iter().collect())
+    }
+
+    /// Waits for the run to end: its exit, every line it told, and what it wrote to its errors.
+    fn said(self) -> (ExitStatus, Vec<String>, String) {
+        let stderr = self.stderr.clone();
+        let (status, lines) = self.ended();
+        let said = std::fs::read_to_string(stderr).unwrap_or_default();
+        (status, lines, said)
     }
 }
 
@@ -183,20 +196,20 @@ fn orphans(connectors: &Arc<Mutex<Vec<u32>>>) -> bool {
     true
 }
 
-/// Runs the harness on `config` until a run succeeds, at most three times; whether one did, and
-/// whether a run left a connector behind.
-fn converge(config: &Path) -> (bool, bool) {
-    let mut orphaned = false;
-    for _ in 0..3 {
-        let run = Watched::spawn(config);
-        let connectors = run.connectors();
-        let (status, _) = run.ended();
-        orphaned |= orphans(&connectors);
-        if status.success() {
-            return (true, orphaned);
-        }
-    }
-    (false, orphaned)
+/// Runs the harness on `config` once more, as the pipeline runs again after a kill: the run must
+/// succeed and leave no connector behind.
+fn recovered(config: &Path, context: &str) {
+    let run = Watched::spawn(config);
+    let connectors = run.connectors();
+    let (status, lines, said) = run.said();
+    assert!(
+        !orphans(&connectors),
+        "{context}: a connector outlived the run again"
+    );
+    assert!(
+        status.success(),
+        "{context}: the run again ended {status}: {said}\n{lines:?}"
+    );
 }
 
 /// How many times a draw is taken again, below what a run told, when the run it was to kill
@@ -257,10 +270,10 @@ fn killed_at(scenario: &Scenario, point: u64, delay: Duration, context: &str) ->
         Reached::There => {}
         Reached::Ended(seen) => {
             let connectors = run.connectors();
-            let (status, _) = run.ended();
+            let (status, _, said) = run.said();
             assert!(
                 status.success(),
-                "{context}: the run ended {status} after {seen} reads and commits"
+                "{context}: the run ended {status} after {seen} reads and commits: {said}"
             );
             assert!(
                 !orphans(&connectors),
@@ -282,12 +295,7 @@ fn killed_at(scenario: &Scenario, point: u64, delay: Duration, context: &str) ->
         "{context}: a connector outlived the killed run"
     );
     let config = scenario.write_spawned(dir.path(), &json!({}));
-    let (succeeded, orphaned) = converge(&config);
-    assert!(
-        succeeded,
-        "{context}: the pipeline never ran to its end again"
-    );
-    assert!(!orphaned, "{context}: a connector outlived a run");
+    recovered(&config, context);
     scenario.verify(dir.path(), context);
     Ok(())
 }
@@ -354,7 +362,7 @@ fn a_run_a_test_gives_up_on_leaves_no_process_behind() {
 
 /// A launcher in `dir` that starts a member of its group, which heeds neither the end of its
 /// input nor its parent's death, and becomes the example connector `served`.
-fn launcher(dir: &Path, served: &str) -> std::path::PathBuf {
+fn launcher(dir: &Path, served: &str) -> PathBuf {
     let connector = harness().with_file_name(served);
     let path = dir.join("launcher");
     let script = format!(
