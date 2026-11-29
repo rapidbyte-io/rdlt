@@ -48,7 +48,8 @@ pub(crate) struct Keying {
 ///   where they did at one, is `table_change_time_mismatch`: every row would hash anew, open a
 ///   version, and close one at a time of another basis.
 /// - A merge into a table whose roots are identified by position is `table_identity_mismatch`:
-///   it would replace those roots by key and leave their children behind.
+///   it would replace those roots by key and leave their children behind. So is a merge that
+///   does not normalize into a table with child tables, which planning refuses beside this.
 pub(super) fn to_record(
     plan: &StreamPlan,
     recorded: Option<&TableState>,

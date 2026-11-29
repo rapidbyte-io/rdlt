@@ -304,8 +304,9 @@ pub const TABLE_EXCEEDS_BUDGET: Code = Code("table_exceeds_budget");
 /// the reverse.
 pub const TABLE_HISTORY_MISMATCH: Code = Code("table_history_mismatch");
 
-/// The code of the error for a merge into a table whose normalized roots a load that did not
-/// merge identified by their positions, whose children the merge would leave behind.
+/// The code of the error for a merge that would leave a table's children behind: into a table
+/// whose normalized roots a load that did not merge identified by their positions, or, not
+/// normalizing, into a table with child tables.
 pub const TABLE_IDENTITY_MISMATCH: Code = Code("table_identity_mismatch");
 
 /// The code of the error for a merging stream whose table's rows were merged by another key.

@@ -70,8 +70,11 @@ carries its lineage: `_rdlt_id`, and in child tables `_rdlt_parent_id`, `_rdlt_r
     would be one.
   - A merge into a table holding roots identified by position would replace them by key and
     leave their children behind, so it is refused, `table_identity_mismatch`, a Config error,
-    until the stream's tables are reset. A normalized load that does not merge records that its
-    table holds such roots in the table's sequences' record, and takes a table a merge loaded.
+    until the stream's tables are reset. So is a merge that does not normalize into a table
+    below which state records child tables: its roots, which carry no id, would replace theirs
+    by key, and no commit would list the child tables to replace their rows. A normalized load
+    that does not merge records that its table holds such roots in the table's sequences'
+    record, and takes a table a merge loaded.
 - **Lineage columns' types.** Ids are `Binary`: a merge root's the 32 bytes of BLAKE3, every other
   row's the 5 to 37 bytes of its position. The position in the parent's array is `Int32`, as every
   array is cast to 32-bit offsets before it normalizes. The contract has no fixed-size binary or

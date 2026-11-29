@@ -193,13 +193,22 @@ impl Tables {
     pub(crate) fn recorded_children(&self, root: usize) -> Vec<Vec<Arc<str>>> {
         let base = self.view(root).table.path.clone();
         let depth = base.segments().count();
-        self.committed
-            .keys()
-            .filter(|path| {
-                path.segments().count() > depth && path.segments().take(depth).eq(base.segments())
-            })
+        self.recorded_below(&base)
             .map(|path| path.segments().skip(depth).map(Arc::from).collect())
             .collect()
+    }
+
+    /// Whether state records a child table below the table at `path`.
+    pub(crate) fn records_children(&self, path: &TablePath) -> bool {
+        self.recorded_below(path).next().is_some()
+    }
+
+    /// The paths of the tables state records below the table at `base`.
+    fn recorded_below<'a>(&'a self, base: &'a TablePath) -> impl Iterator<Item = &'a TablePath> {
+        let depth = base.segments().count();
+        self.committed.keys().filter(move |path| {
+            path.segments().count() > depth && path.segments().take(depth).eq(base.segments())
+        })
     }
 
     /// Every child table of a merge stream, as commits list them: each follows its root.
