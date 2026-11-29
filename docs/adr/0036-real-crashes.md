@@ -25,7 +25,8 @@ processes, with real files, sockets and child processes.
   when the test's own process ends.
 - **A harness stands for a CLI**, which the engine does not have: its `crash_run` example runs
   one pipeline from a configuration file, its source and destination in its process or spawned,
-  tells each read and commit as it happens, and exits 0 once the run succeeded.
+  tells each read as it begins and each commit as it lands, with the rows it published and
+  whether it swapped a replace's generation in, and exits 0 once the run succeeded.
 - **State outlives a process only on disk.** The reference change source keeps its slot, and the
   log source its group, in a file where configured (`slot_path`, `group_path`), written whole
   beside it and renamed over it, so a crash leaves it as it was or as it is; a damaged file is
@@ -34,9 +35,9 @@ processes, with real files, sockets and child processes.
   the file is opened and written is ADR 0047's. A source that forgets what it acknowledged can
   then be crashed, killed and spawned again as a replication slot or a consumer group would.
 - **The sweep** crashes four pipelines: a log that forgets appended to SQLite, a change stream
-  that forgets merged into JSON-lines files, a full read replacing a SQLite table, and a timed
-  change stream kept as history in SQLite. Each recovers by reading from the destination's
-  committed state.
+  that forgets merged into JSON-lines files, a full read replacing a SQLite table that a run
+  before loaded with other rows, and a timed change stream kept as history in SQLite. Each
+  recovers by reading from the destination's committed state.
   - Every point a pipeline's runs pass must crash them: points passed many times at their first
     hit and their third, those passed once at their only one.
   - The destination's commit crashes at every hit a run reaches, ending once a run makes fewer
@@ -46,12 +47,17 @@ processes, with real files, sockets and child processes.
     a run reaches, for a log that forgets and one that reads again: the next run starts at the
     committed cursor, which a source that forgets serves from as one that reads again does.
 
-  The next run must load the table exactly as the reference models say, in one attempt: nothing
-  it calls fails, so an attempt it needs more than one for is a recovery that tripped on what the
-  crash left. A point that no longer crashes a run fails the sweep, and so does a run that
-  crashes elsewhere: a run crashed at a point passed once a commit has told the commits landed
-  that the point's place in its commit holds, those before the hit's or up to it, and a log's
-  source holds the positions of the last of them only once the point is past their telling.
+  Before the next run, the destination must hold what the crashed run's commits published and
+  nothing else: a log's table exactly the rows of the commits the run told landed, each
+  partition's from its first, and a replaced table one generation whole, the earlier until the run
+  told the commit swapping the later in and the later from then. The change streams' tables are
+  checked whole only after the next run, as no model of them stops at a cursor. The next run must
+  load the table exactly as the reference models say, in one attempt: nothing it calls fails, so
+  an attempt it needs more than one for is a recovery that tripped on what the crash left. A point
+  that no longer crashes a run fails the sweep, and so does a run that crashes elsewhere: a run
+  crashed at a point passed once a commit has told the commits landed that the point's place in
+  its commit holds, those before the hit's or up to it, and a log's source holds the positions of
+  the last of them only once the point is past their telling.
 - **The kill matrix** runs the harness in a process group of its own, holding a kilobyte of
   batches so its source waits for commits, its reads in flight across them.
   - It kills the harness where it waits after a read or commit drawn from a seed
@@ -68,8 +74,10 @@ processes, with real files, sockets and child processes.
   - A run the test gives up on is killed with its process group, so a failure leaves nothing
     running.
 
-  After each, the killed pipeline runs again once, and that run must succeed in one attempt;
-  every row lands once and every process of the group is gone within ten seconds.
+  After each, the killed pipeline's destination holds what its commits published, as the
+  sweep's must, but for one commit more, which a destination spawned apart may land unheard,
+  and the pipeline runs again once, and that run must succeed in one attempt; every row lands
+  once and every process of the group is gone within ten seconds.
   Remote connectors are left to the `K` clauses, which sever their connections (ADR 0022).
 - **Where they run.** A test target of the engine, `crashes`, needing `failpoints`: every
   `just test` runs it, on Linux and macOS, and `just crashes` rebuilds the harness first.

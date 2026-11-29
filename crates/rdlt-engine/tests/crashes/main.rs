@@ -17,7 +17,7 @@ mod scenarios;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 
-use scenarios::{Scenario, Telling};
+use scenarios::{Landing, Scenario, Telling};
 use serde_json::Value;
 
 /// How often a run passes a point, and so the hits the sweep crashes it at.
@@ -142,6 +142,41 @@ fn harness() -> PathBuf {
         .join("crash_run")
 }
 
+/// What a harness run told of the commits that landed.
+#[derive(Debug, Default)]
+pub(crate) struct Told {
+    /// How many it told.
+    pub(crate) commits: u64,
+    /// The rows they published.
+    pub(crate) rows: u64,
+    /// Whether one swapped a replace's generation in.
+    pub(crate) swapped: bool,
+    /// How many of them published no rows.
+    pub(crate) empty: u64,
+}
+
+impl Told {
+    /// What `lines`, those a harness run told, say of its commits.
+    pub(crate) fn of(lines: &[String]) -> Self {
+        let mut told = Self::default();
+        for line in lines {
+            let Some(commit) = line.strip_prefix("commit ") else {
+                continue;
+            };
+            let words: Vec<&str> = commit.split(' ').collect();
+            let [_, "rows", rows, rest @ ..] = words.as_slice() else {
+                panic!("a commit is told with its rows: {line}");
+            };
+            let rows = rows.parse::<u64>().expect("a count of rows");
+            told.commits += 1;
+            told.rows += rows;
+            told.empty += u64::from(rows == 0);
+            told.swapped |= rest == ["swapped"];
+        }
+        told
+    }
+}
+
 /// How a harness run ended: its exit, the lines it told, and what it wrote to its errors.
 struct Ran {
     status: ExitStatus,
@@ -184,27 +219,55 @@ fn run(config: &Path, failpoints: Option<&str>) -> Ran {
     }
 }
 
+/// Runs cleanly in `dir` what `scenario` loads before the runs it crashes, where it loads
+/// anything: a table its first run then replaces.
+fn prepare(scenario: &Scenario, dir: &Path) {
+    let Some(config) = scenario.write_first(dir) else {
+        return;
+    };
+    let ran = run(&config, None);
+    assert!(
+        ran.status.success(),
+        "{}: the run before ended {}: {}",
+        scenario.name,
+        ran.status,
+        ran.stderr
+    );
+}
+
 /// Whether `status` is a crash: the process aborted.
 fn crashed(status: ExitStatus) -> bool {
     use std::os::unix::process::ExitStatusExt as _;
     status.signal() == Some(6)
 }
 
-/// Runs `scenario` crashing at `failpoints` (each must crash a run in turn), then cleanly; checks
-/// what it loaded.
-fn crashes(scenario: &Scenario, failpoints: &[String], case: &str) {
+/// Runs `scenario` crashing at `point`, passed once a run as its stream completes, then cleanly;
+/// checks what the crashed run left, and what the run again loaded.
+///
+/// A run crashed there has told the commit completing its stream landed only once the point is
+/// past it.
+fn crashes(scenario: &Scenario, point: &str) {
     let dir = tempfile::tempdir().expect("a temporary directory");
+    prepare(scenario, dir.path());
     let config = scenario.write(dir.path());
-    for failpoint in failpoints {
-        let ran = run(&config, Some(failpoint));
-        assert!(
-            crashed(ran.status),
-            "{} {case}: {failpoint} did not crash the run: {}",
-            scenario.name,
-            ran.status
-        );
-    }
-    again(scenario, dir.path(), &config, case);
+    let case = format!("{point} at hit 1");
+    let ran = run(&config, Some(&failpoint(point, 1)));
+    assert!(
+        crashed(ran.status),
+        "{} {case}: the point did not crash the run: {}",
+        scenario.name,
+        ran.status
+    );
+    let told = Told::of(&ran.lines);
+    assert_eq!(
+        told.swapped,
+        window(point) != Window::Unlanded,
+        "{} {case}: the crashed run told otherwise of the commit completing its stream: {:?}",
+        scenario.name,
+        ran.lines
+    );
+    scenario.crashed(dir.path(), &told, Landing::Told, &case);
+    again(scenario, dir.path(), &config, &case);
 }
 
 /// Runs `scenario` in `dir` cleanly after its crashes, and checks what it loaded.
@@ -240,6 +303,7 @@ fn again(scenario: &Scenario, dir: &Path, config: &Path, case: &str) {
 /// or a point moved out of its window, fails the case.
 fn at_commit(scenario: &Scenario, point: &str, hit: u64) -> bool {
     let dir = tempfile::tempdir().expect("a temporary directory");
+    prepare(scenario, dir.path());
     let config = scenario.write(dir.path());
     let case = format!("{point} at hit {hit}");
     let ran = run(&config, Some(&failpoint(point, hit)));
@@ -266,24 +330,19 @@ fn at_commit(scenario: &Scenario, point: &str, hit: u64) -> bool {
         Window::Unlanded => hit - 1,
         Window::Untold | Window::Told => hit,
     };
-    let told = ran
-        .lines
-        .iter()
-        .filter(|line| line.starts_with("commit "))
-        .count();
+    let told = Told::of(&ran.lines);
     assert_eq!(
-        u64::try_from(told).expect("a count"),
-        landed,
+        told.commits, landed,
         "{} {case}: the crashed run told other commits landed than the point's window holds: {:?}",
-        scenario.name,
-        ran.lines
+        scenario.name, ran.lines
     );
+    scenario.crashed(dir.path(), &told, Landing::Told, &case);
     if window != Window::Unlanded {
         let telling = match window {
             Window::Told => Telling::After,
             Window::Unlanded | Window::Untold => Telling::Before,
         };
-        scenario.told(dir.path(), telling, &case);
+        scenario.told(dir.path(), (&told, telling), &case);
     }
     again(scenario, dir.path(), &config, &case);
     true
@@ -319,22 +378,16 @@ fn sweep(scenario: &Scenario) {
         Passed::Completing => scenario.completes,
     });
     for point in passed {
-        let at: &[u64] = match point.hits {
-            Hits::Once => &[1],
+        match point.hits {
+            Hits::Once => crashes(scenario, point.name),
             Hits::Commit => {
                 let first = at_commit(scenario, point.name, 1);
                 assert!(first, "{}: {} crashed no run", scenario.name, point.name);
                 at_commit(scenario, point.name, 3);
-                continue;
             }
             Hits::Landing => {
                 every_commit(scenario, point.name);
-                continue;
             }
-        };
-        for hit in at {
-            let case = format!("{} at hit {hit}", point.name);
-            crashes(scenario, &[failpoint(point.name, *hit)], &case);
         }
     }
 }
@@ -397,4 +450,40 @@ fn a_partition_that_ends_done_is_told_the_position_a_crash_kept_from_its_source(
         let crashed = at_commit(&scenario, point, checkpoint);
         assert!(crashed, "{}: {point} crashed no run", scenario.name);
     }
+}
+
+#[test]
+fn a_killed_run_s_log_holds_at_most_a_commit_more_than_the_run_told() {
+    let scenario = scenarios::forgetting_log();
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let ran = run(&scenario.write(dir.path()), None);
+    assert!(ran.status.success(), "a clean run ended {}", ran.status);
+    let commits: Vec<usize> = (0..ran.lines.len())
+        .filter(|line| ran.lines[*line].starts_with("commit "))
+        .collect();
+    assert!(commits.len() > 2, "the run told {:?}", ran.lines);
+    // The lines the run would have told had it never told the commits `untold`.
+    let told_but = |untold: &[usize]| {
+        let lines = ran.lines.iter().enumerate();
+        let told = lines.filter(|(line, _)| !untold.contains(line));
+        Told::of(&told.map(|(_, line)| line.clone()).collect::<Vec<_>>())
+    };
+    for &commit in &commits {
+        let told = told_but(&[commit]);
+        scenario.crashed(dir.path(), &told, Landing::ToldOrOneMore, "a commit untold");
+    }
+    // Two commits untold, each of the sixteen rows a commit falls due at or more.
+    let told = told_but(&commits[..2]);
+    let checked = std::panic::AssertUnwindSafe(|| {
+        scenario.crashed(
+            dir.path(),
+            &told,
+            Landing::ToldOrOneMore,
+            "two commits untold",
+        );
+    });
+    assert!(
+        std::panic::catch_unwind(checked).is_err(),
+        "rows of two commits the run never told passed"
+    );
 }
