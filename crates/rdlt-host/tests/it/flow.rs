@@ -127,7 +127,13 @@ async fn blobs(config: serde_json::Value, options: &Options) -> RemoteSource {
 async fn backpressured_partitions_do_not_lose_a_live_source() {
     // Bounds every wait: a connection whose windows the reads fill answers nothing more.
     let bound = Duration::from_secs(20);
-    let source = Arc::new(blobs(serde_json::json!({}), &Options::default()).await);
+    // A connector is lost half a second after its heartbeats stop being answered.
+    let options = Options {
+        heartbeat: Duration::from_millis(100),
+        missed: NonZeroU32::new(5).expect("not zero"),
+        ..Options::default()
+    };
+    let source = Arc::new(blobs(serde_json::json!({}), &options).await);
     let mut feeds = Vec::new();
     for _ in 0..8 {
         // The engine takes one event of each read and no more, as when its writers are full.
@@ -147,9 +153,10 @@ async fn backpressured_partitions_do_not_lose_a_live_source() {
             .expect("the read sends");
         feeds.push(feed);
     }
-    // Each read holds what its credit let the connector send, which the engine has not taken.
-    // The connection still carries the answers of its other calls, the heartbeat's among them:
-    // the source is live, only the engine is behind.
+    // Each read holds what its credit let the connector send, which the engine has not taken,
+    // for four times the heartbeat's patience. The connection still carries the answers of its
+    // other calls, the heartbeat's among them: the source is live, only the engine is behind.
+    tokio::time::sleep(Duration::from_secs(2)).await;
     tokio::time::timeout(bound, source.check())
         .await
         .expect("the check is answered in time")
