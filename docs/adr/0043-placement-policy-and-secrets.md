@@ -54,7 +54,10 @@ given. A host enforces that only where it closes each of these:
     `network`). A pipeline's author may write that reference, so a path is given only
     within a root the operator names on the provider (`Local::readable`, `writable`): a read within a read or a write root, a write within a write root, or
     the placement is refused (`grant_outside`). By default no root is named, and nothing is
-    granted.
+    granted. A reference asks for 64 paths at most, read and written together, counted before
+    any is opened (`grant_too_many`): each holds a descriptor of the host while its placement
+    lives, and its author may be a tenant. A path asked for twice is granted once, and one asked
+    to be both read and written is granted to be written.
   - **A root that may be written holds nothing that decides what the host runs or keeps.** It
     may neither hold nor lie within a connector directory, the directory of the host's
     executable, a directory the host keeps its own files in (`Local::guarded_dir`: its state,

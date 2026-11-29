@@ -1129,6 +1129,7 @@ async fn load() -> Result<(), Box<dyn std::error::Error>> {
   `/etc/resolv.conf`, that the host replaces with another keeps the copy the connector started
   with. None is meant to hold a secret, and
   each is read with the host user's own permissions.
+- A reference asks for 64 paths at most, and a path it asks for twice is granted once.
 - A provider honours or refuses every requirement a reference states.
   `.isolation(Isolation::Sandbox)` or `.isolation(Isolation::Remote)` keeps a reference from being placed
   as a connector with the host's access, and `.digest(..)` accepts only the binary with that SHA-256;

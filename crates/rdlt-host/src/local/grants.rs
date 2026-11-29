@@ -2,10 +2,10 @@
 //! opened once and known by what was opened, and the programs it runs.
 //!
 //! A grant must lie within a root its operator lets grants be made in, and a root that may be
-//! written must hold nothing that decides what the host runs or keeps. One pipeline's connector
-//! is not granted what another's running now was, unless both grants say they may be shared;
-//! no grant may write a program any placement runs; and no placement runs a program a grant
-//! held now may write.
+//! written must hold nothing that decides what the host runs or keeps. A reference asks for a
+//! bounded number of paths. One pipeline's connector is not granted what another's running now
+//! was, unless both grants say they may be shared; no grant may write a program any placement
+//! runs; and no placement runs a program a grant held now may write.
 
 mod opened;
 #[cfg(test)]
@@ -26,6 +26,7 @@ pub(crate) use opened::{Chain, Opened, located};
 
 use super::binary::Tree;
 use super::sandbox::{Access, SandboxError};
+use crate::limits::GRANTS;
 
 /// What a placement holds, by identity.
 #[derive(Debug)]
@@ -198,6 +199,27 @@ fn tree_held(tree: &Tree) -> Result<Opened, SandboxError> {
     Ok(Opened { file, chain })
 }
 
+/// The paths `access` asks for, each once, one asked to be both read and written among the
+/// writes alone; refused, before any is opened, where it asks for more than [`GRANTS`].
+fn asked(access: &Access) -> Result<(Vec<PathBuf>, Vec<PathBuf>), SandboxError> {
+    if access.read.len().saturating_add(access.write.len()) > GRANTS {
+        return Err(SandboxError::TooMany { limit: GRANTS });
+    }
+    let mut writes: Vec<PathBuf> = Vec::new();
+    for path in &access.write {
+        if !writes.contains(path) {
+            writes.push(path.clone());
+        }
+    }
+    let mut reads: Vec<PathBuf> = Vec::new();
+    for path in &access.read {
+        if !writes.contains(path) && !reads.contains(path) {
+            reads.push(path.clone());
+        }
+    }
+    Ok((reads, writes))
+}
+
 /// Each of `paths`, opened, with its path.
 fn all_opened(paths: &[PathBuf]) -> Result<Vec<(&Path, Opened)>, SandboxError> {
     paths
@@ -272,6 +294,7 @@ impl Leases {
 
     /// Holds what `claim` asks for, once each path is seen to lie where it may.
     fn claimed(&self, claim: &Claim) -> Result<Lease, Refused> {
+        let (asked_reads, asked_writes) = asked(&claim.access)?;
         let read_roots = all_opened(&claim.roots.read)?;
         let write_roots = all_opened(&claim.roots.write)?;
         let mut programs = claim.programs.clone();
@@ -288,8 +311,8 @@ impl Leases {
         let within = |granted: &Opened, roots: &[&Chain]| {
             roots.iter().any(|root| granted.chain.within(root))
         };
-        let reads = all_opened(&claim.access.read)?;
-        let writes = all_opened(&claim.access.write)?;
+        let reads = all_opened(&asked_reads)?;
+        let writes = all_opened(&asked_writes)?;
         let outside = reads
             .iter()
             .find(|(_, read)| !within(read, &readable) && !within(read, &writable))
