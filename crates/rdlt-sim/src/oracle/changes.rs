@@ -26,7 +26,7 @@ use super::filtered;
 use super::ledger::Ledger;
 use super::reports::Reported;
 use super::scenario::{Scenario, execute_all, pick};
-use super::{Checked, kept_to_the_protocol, settled};
+use super::{Checked, faulted, kept_to_the_protocol, settled};
 use crate::canary::Canary;
 use crate::changes::{
     CHANGES_PARTITION, CHANGES_PHASE, ChangeStream, Logged, Merged, Position, ROUNDS, Value,
@@ -237,6 +237,7 @@ impl Changing<'_> {
                     failure.text
                 );
             }
+            faulted(&failures, (scenario, false), (seed, round));
             let succeeded = executed.iter().all(|executed| executed.succeeded);
             reports.extend(executed.into_iter().flat_map(|executed| executed.reports));
             if succeeded {

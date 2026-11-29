@@ -9,8 +9,9 @@ use rdlt_connector::wire::INVALID_MESSAGE;
 use rdlt_engine::{Code, Error, ErrorKind, Origin, codes};
 
 use super::Prediction;
+use crate::oracle::scenario::Scenario;
 use crate::workload::Relaxed;
-use crate::world::World;
+use crate::world::{INJECTED_PANIC, World};
 
 /// How a run failed.
 #[derive(Clone, Debug)]
@@ -131,6 +132,46 @@ pub(in crate::oracle) fn unexplained<'a>(
     failures
         .iter()
         .find(|failure| failure.refusal(prediction).is_none())
+}
+
+/// What a scenario's runs meet beside their connectors' faults.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::oracle) struct Disrupted {
+    /// They are asked to stop.
+    pub(in crate::oracle) stopped: bool,
+    /// Another run of their pipeline, or a reset, fences them.
+    pub(in crate::oracle) fenced: bool,
+}
+
+impl Disrupted {
+    /// What the runs of `scenario` meet, where a reset races them if `raced`.
+    pub(in crate::oracle) fn of(scenario: Scenario, raced: bool) -> Self {
+        Self {
+            stopped: matches!(scenario, Scenario::Stop(_) | Scenario::StopNow(_)),
+            fenced: raced || matches!(scenario, Scenario::Concurrent(_)),
+        }
+    }
+}
+
+/// The first of `failures`, of runs with faults or disruptions, that neither is a refusal, which
+/// the model judges, nor is what a fault or the scenario's disruptions, `disrupted`, cause: a stop
+/// where the runs were stopped, a fence, which a destination raises, where another run or a reset
+/// fenced them, and otherwise an error a connector or its host raised, the engine's wait for a
+/// call ending, the budget's wait ending, or a panic the world injected.
+pub(in crate::oracle) fn unfaulted(failures: &[Failure], disrupted: Disrupted) -> Option<&Failure> {
+    failures.iter().find(|failure| {
+        let faulted = match failure.kind {
+            ErrorKind::Cancelled => disrupted.stopped,
+            ErrorKind::Fenced => disrupted.fenced,
+            kind => {
+                failure.origin != Origin::Engine
+                    || kind == ErrorKind::Memory
+                    || failure.code == Some(codes::DEADLINE_EXCEEDED)
+                    || (kind == ErrorKind::Internal && failure.text.contains(INJECTED_PANIC))
+            }
+        };
+        !faulted && !failure.refuses()
+    })
 }
 
 /// The first of `failures` that breaks the wire protocol, which no fault excuses: a connector and

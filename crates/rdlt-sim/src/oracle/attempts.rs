@@ -169,6 +169,10 @@ impl Simulation {
             .unwrap_or_else(|finding| panic!("seed {seed}: phase {phase}: {finding}"));
         if clean {
             explained(&failures, &prediction, seed, phase);
+        } else {
+            // The runs a reset races are fenced by it.
+            let raced = !self.world.reset.lock().is_empty();
+            faulted(&failures, (scenario, raced), (seed, phase));
         }
         let failure = failures.into_iter().last().map(|failure| failure.text);
         let answer = match refused {
@@ -247,6 +251,22 @@ impl Answer {
             Self::Mended(pipeline) => Some(pipeline),
             Self::Relaxed | Self::Stopped => None,
         }
+    }
+}
+
+/// Checks that each of `failures`, of runs of `scenario` with faults or disruptions, is a refusal
+/// the model judges or what a fault or the scenario causes, a reset racing the runs if `raced`.
+pub(super) fn faulted(
+    failures: &[refusals::Failure],
+    (scenario, raced): (Scenario, bool),
+    (seed, phase): (Seed, usize),
+) {
+    let disrupted = refusals::Disrupted::of(scenario, raced);
+    if let Some(failure) = refusals::unfaulted(failures, disrupted) {
+        panic!(
+            "seed {seed}: phase {phase}: a run with faults failed with what no fault causes: {}",
+            failure.text
+        );
     }
 }
 

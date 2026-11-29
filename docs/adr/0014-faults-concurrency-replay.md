@@ -41,7 +41,11 @@ Nor does it check that a seed replays alike, or measure how much of the engine i
     ends within the oracle's limit. A read never hangs: a source may be silent as long as it has
     nothing to send. The stress run on the real clock draws no hang.
   - A run with neither faults nor disruptions may fail only with a refusal the model predicts, so
-    a failure only faults explain is a finding once they are off.
+    a failure only faults explain is a finding once they are off. A run with them may fail besides
+    only with what they cause: an error a connector or its host raised, the engine's wait for a
+    call or the budget's ending, a panic the world injected, a stop where its scenario stops it,
+    or a fence where a racing run or a reset fences it; any other error of the engine's is a
+    finding.
   - Each phase draws, apart from the seed's generator, how many of its first runs have faults
     injected: four to sixteen. Runs past the fourth draw their disruptions from a generator of
     their own, so a seed's generator draws alike whatever the count.
