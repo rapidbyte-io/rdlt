@@ -245,6 +245,47 @@ async fn a_merge_into_roots_identified_by_position_is_refused_until_the_streams_
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_merge_that_stops_normalizing_is_refused_until_the_streams_tables_reset() {
+    let store = "unnormalized";
+    let pushed = |push| vec![BatchStream::json("events", &[push]).primary_key(&["id"])];
+    let first = r#"{"id":1,"items":[{"sku":"a"},{"sku":"b"}]}"#;
+    let normalized_merge = vec![normalized("events").write(WriteMode::Merge)];
+    succeeded(&load(store, pushed(first), normalized_merge).await);
+    // Merged without its lineage, a root would replace its row by key and leave its children.
+    let second = r#"{"id":1,"items":[{"sku":"c"}]}"#;
+    let plain = || vec![stream("events").write(WriteMode::Merge)];
+    let refused = load(store, pushed(second), plain()).await;
+    assert_eq!(refused.report.status, RunStatus::Failed);
+    let error = refused.error.expect("the merge is refused");
+    assert_eq!(
+        (error.kind(), error.code(), error.is_retryable()),
+        (
+            ErrorKind::Config,
+            Some(codes::TABLE_IDENTITY_MISMATCH),
+            false
+        )
+    );
+    assert_eq!(
+        published_json(store, "events__items"),
+        [json!({"sku": "a"}), json!({"sku": "b"})],
+        "nothing changed"
+    );
+    let source = batches(store, pushed(second)).await;
+    engine(commit_every(1))
+        .reset(
+            store,
+            &["events"],
+            ResetScope::Tables,
+            source,
+            memory(store).await,
+        )
+        .await
+        .expect("the reset commits");
+    succeeded(&load(store, pushed(second), plain()).await);
+    assert_eq!(published_json(store, "events").len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_merge_key_already_stored_as_json_is_refused_once_its_stream_normalizes() {
     let store = "json_key_kept";
     let pushed = |push: &str| vec![BatchStream::json("events", &[push]).primary_key(&["id"])];
