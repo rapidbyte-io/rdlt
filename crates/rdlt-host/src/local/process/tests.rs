@@ -151,6 +151,10 @@ impl Sandbox for Unasked {
         panic!("a launcher was asked for");
     }
 
+    fn programs(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+
     fn links(&self) -> Vec<(PathBuf, PathBuf)> {
         Vec::new()
     }
@@ -211,6 +215,10 @@ impl Sandbox for Unavailable {
             path: "/nowhere".into(),
             said: String::new(),
         })
+    }
+
+    fn programs(&self) -> Vec<PathBuf> {
+        Vec::new()
     }
 
     fn links(&self) -> Vec<(PathBuf, PathBuf)> {

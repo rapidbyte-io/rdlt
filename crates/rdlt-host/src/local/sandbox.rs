@@ -319,9 +319,7 @@ pub trait Sandbox: fmt::Debug + Send + Sync {
 
     /// The files that decide how a connector is confined, as its launcher: no root grants may
     /// write within may hold one.
-    fn programs(&self) -> Vec<PathBuf> {
-        Vec::new()
-    }
+    fn programs(&self) -> Vec<PathBuf>;
 
     /// The names it makes as links in the sandbox, each with the path it leads to: no path a
     /// connector is granted may be reached through one.
