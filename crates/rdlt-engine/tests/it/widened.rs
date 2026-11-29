@@ -1,5 +1,6 @@
 //! Every widening the type lattice makes, as each destination applies it to what it already
-//! holds: a value read back after its column widened denotes what it denoted before.
+//! holds, and as one storing floats and decimals as text does: a value read back after its column
+//! widened, under the type state then records, means what it meant before.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -12,13 +13,18 @@ use arrow_array::{
 };
 use arrow_buffer::i256;
 use arrow_schema::{DataType, Field, Schema};
-use rdlt_connector::testing::denoted;
-use rdlt_connector::{DecimalType, LogicalType, TimeUnit};
+use rdlt_connector::{
+    DecimalType, Destination, LogicalType, OpenContext, PipelineId, PipelineState, TablePath,
+    TimeUnit, TypeKind,
+};
 use rdlt_engine::RunStatus;
+use rdlt_testkit::canon::Canon;
+use rdlt_testkit::decode;
 
 use crate::support::batches::{BatchStream, batches};
+use crate::support::destinations::limited;
 use crate::support::targets::Target;
-use crate::support::{commit_every, each, engine, pipeline, stream};
+use crate::support::{commit_every, engine, pipeline, stream};
 
 /// Rows each column holds before its widening.
 const ROWS: usize = 6;
@@ -112,24 +118,88 @@ fn values(logical: &LogicalType) -> ArrayRef {
     }
 }
 
-/// What each column `c{index}` of the table `events` at `store` holds of each row, by id.
-fn held(target: Target, store: &str) -> BTreeMap<(String, i64), String> {
+/// What each column `c{index}` and its variants of the table `events` at `store` hold of each
+/// row, by id: read as what they mean under the type state records for them, so a value whose
+/// text is read under a type it widened to is read as that type reads it.
+fn held(
+    target: Target,
+    store: &str,
+    recorded: &BTreeMap<String, LogicalType>,
+) -> BTreeMap<(String, i64), Canon> {
     let mut held = BTreeMap::new();
     for batch in target.published(store, "events") {
         let ids = arrow_cast::cast(batch.column_by_name("id").expect("ids"), &DataType::Int64)
             .expect("integer ids");
         let schema = batch.schema();
         for (field, column) in schema.fields().iter().zip(batch.columns()) {
-            if !field.name().starts_with('c') || field.name().contains("__") {
+            if !field.name().starts_with('c') {
                 continue;
             }
+            let logical = recorded
+                .get(field.name())
+                .unwrap_or_else(|| panic!("state records column {}", field.name()));
+            let lowered = match column.data_type() {
+                DataType::Utf8 if *logical != LogicalType::Utf8 => LogicalType::Utf8,
+                _ => logical.clone(),
+            };
             for row in 0..batch.num_rows() {
                 let id = ids.as_primitive::<Int64Type>().value(row);
-                held.insert((field.name().clone(), id), denoted(column.as_ref(), row));
+                let cell = decode::cell(column.as_ref(), row, logical, &lowered, logical);
+                held.insert((field.name().clone(), id), cell);
             }
         }
     }
     held
+}
+
+/// The type state records for each column of the table `events` of the pipeline `store`, by its
+/// name.
+async fn recorded(destination: &dyn Destination, store: &str) -> BTreeMap<String, LogicalType> {
+    let context = OpenContext {
+        pipeline: PipelineId::parse(store).expect("a valid pipeline"),
+    };
+    let opened = destination.open(&context).await.expect("it opens");
+    let state = PipelineState::from_records(&opened.state).expect("the state reads");
+    let path = TablePath::new(["events"]).expect("a valid path");
+    let (_, schema) = state.tables[&path]
+        .schema
+        .clone()
+        .expect("state records the table's schema");
+    schema
+        .fields()
+        .iter()
+        .map(|field| (field.name().to_owned(), field.logical_type().clone()))
+        .collect()
+}
+
+/// Where each round widens its columns: a reference destination, or the memory destination
+/// storing floats and decimals as text, which widens a column of them in place without a rewrite.
+#[derive(Clone, Copy, Debug)]
+enum Place {
+    Reference(Target),
+    Textual,
+}
+
+impl Place {
+    /// The destination of `store` at this place.
+    async fn destination(self, store: &str) -> Arc<dyn Destination> {
+        match self {
+            Self::Reference(target) => target.destination(store).await,
+            Self::Textual => limited(Target::Memory.destination(store).await, |capabilities| {
+                for kind in [TypeKind::Float32, TypeKind::Float64, TypeKind::Decimal] {
+                    capabilities.types.remove(&kind);
+                }
+            }),
+        }
+    }
+
+    /// The reference destination whose stores this place keeps.
+    fn target(self) -> Target {
+        match self {
+            Self::Reference(target) => target,
+            Self::Textual => Target::Memory,
+        }
+    }
 }
 
 /// A batch of `ids` and a column `c{index}` for each of `columns`.
@@ -147,20 +217,20 @@ fn rows(ids: &[i64], columns: &[(usize, ArrayRef)]) -> RecordBatch {
     RecordBatch::try_new(Arc::new(Schema::new(fields)), arrays).expect("a batch")
 }
 
-/// Loads `rows` into `store` at `target`, which must take them.
-async fn load(target: Target, store: &str, rows: RecordBatch) {
+/// Loads `rows` into `store` at `place`, which must take them.
+async fn load(place: Place, store: &str, rows: RecordBatch) {
     let source = batches(store, vec![BatchStream::new("events", vec![rows])]).await;
     let outcome = engine(commit_every(10))
         .run(
             pipeline(store, [stream("events")]),
             source,
-            target.destination(store).await,
+            place.destination(store).await,
         )
         .await;
     assert_eq!(
         outcome.report.status,
         RunStatus::Succeeded,
-        "{target:?} {store}: {:?}",
+        "{place:?} {store}: {:?}",
         outcome.error
     );
 }
@@ -185,41 +255,90 @@ async fn every_value_reads_back_alike_after_its_column_widens_in_every_destinati
         .collect();
     let rounds = joins.iter().map(Vec::len).max().unwrap_or(0);
     assert!(rounds > 10, "{rounds} rounds");
-    each(Target::IN_PROCESS, |target| {
-        let (types, joins) = (types.clone(), joins.clone());
-        async move {
-            for round in 0..rounds {
-                let store = format!("widened_{round}");
-                let widening: Vec<usize> = (0..types.len())
-                    .filter(|index| joins[*index].len() > round)
-                    .collect();
-                let ids: Vec<i64> = (0..ROWS)
-                    .map(|row| i64::try_from(row).expect("few"))
-                    .collect();
-                let narrow: Vec<(usize, ArrayRef)> = widening
-                    .iter()
-                    .map(|index| (*index, values(&types[*index])))
-                    .collect();
-                load(target, &store, rows(&ids, &narrow)).await;
-                let before = held(target, &store);
-                let wide: Vec<(usize, ArrayRef)> = widening
-                    .iter()
-                    .map(|index| (*index, values(&joins[*index][round]).slice(1, 1)))
-                    .collect();
-                load(target, &store, rows(&[1_000], &wide)).await;
-                let after = held(target, &store);
-                for (place, value) in &before {
-                    let (column, _) = place;
-                    let index: usize = column[1..].parse().expect("a column's place");
-                    let widened = (&types[index], &joins[index][round]);
-                    assert_eq!(
-                        after.get(place),
-                        Some(value),
-                        "{target:?} {place:?} {widened:?}"
-                    );
-                }
-            }
+    let places = Target::IN_PROCESS.map(Place::Reference);
+    for place in places.into_iter().chain([Place::Textual]) {
+        for round in 0..rounds {
+            widen(place, round, &types, &joins).await;
         }
-    })
-    .await;
+    }
+}
+
+/// Widens, at `place`, each column of `types` that joins more than `round` other types to its
+/// join at `round` of `joins`, and checks that every value it held reads back as it did, that
+/// the type state records for it is the join wherever it widened in place, and that the value
+/// that widened it reads back as it was written.
+async fn widen(place: Place, round: usize, types: &[LogicalType], joins: &[Vec<LogicalType>]) {
+    let store = match place {
+        Place::Reference(_) => format!("widened_{round}"),
+        Place::Textual => format!("widened_textual_{round}"),
+    };
+    let widening: Vec<usize> = (0..types.len())
+        .filter(|index| joins[*index].len() > round)
+        .collect();
+    let ids: Vec<i64> = (0..ROWS)
+        .map(|row| i64::try_from(row).expect("few"))
+        .collect();
+    let narrow: Vec<(usize, ArrayRef)> = widening
+        .iter()
+        .map(|index| (*index, values(&types[*index])))
+        .collect();
+    load(place, &store, rows(&ids, &narrow)).await;
+    let destination = place.destination(&store).await;
+    let before = held(
+        place.target(),
+        &store,
+        &recorded(destination.as_ref(), &store).await,
+    );
+    let wide: Vec<(usize, ArrayRef)> = widening
+        .iter()
+        .map(|index| (*index, values(&joins[*index][round]).slice(1, 1)))
+        .collect();
+    load(place, &store, rows(&[1_000], &wide)).await;
+    let widened = recorded(destination.as_ref(), &store).await;
+    let after = held(place.target(), &store, &widened);
+    for (cell, value) in &before {
+        assert_eq!(after.get(cell), Some(value), "{place:?} {cell:?}");
+    }
+    for index in widening {
+        let (from, to) = (&types[index], &joins[index][round]);
+        let column = format!("c{index}");
+        let variants = format!("{column}__");
+        let in_place = !widened.keys().any(|name| name.starts_with(&variants));
+        let kept = if in_place { to } else { from };
+        assert_eq!(
+            &widened[&column], kept,
+            "{place:?} {column}: {from:?} to {to:?}"
+        );
+        widened_value(place, (index, from, to), &widened, &after);
+    }
+}
+
+/// Checks that the value that widened column `c{index}` from `from` to `to` lands in one column of
+/// those `widened` records for it, and, where that is no variant of JSON, reads back as written.
+fn widened_value(
+    place: Place,
+    (index, from, to): (usize, &LogicalType, &LogicalType),
+    widened: &BTreeMap<String, LogicalType>,
+    after: &BTreeMap<(String, i64), Canon>,
+) {
+    let column = format!("c{index}");
+    let variants = format!("{column}__");
+    let written = values(to).slice(1, 1);
+    let expected = decode::cell(written.as_ref(), 0, to, to, to);
+    let holding = |name: &String| {
+        (*name == column || name.starts_with(&variants))
+            && after.get(&(name.clone(), 1_000)) != Some(&Canon::Null)
+    };
+    let landed: Vec<(&String, &LogicalType)> =
+        widened.iter().filter(|(name, _)| holding(name)).collect();
+    let [(name, logical)] = landed.as_slice() else {
+        panic!("{place:?} {column}: {from:?} to {to:?} lands in {landed:?}");
+    };
+    if **logical != LogicalType::Json {
+        assert_eq!(
+            after.get(&((*name).clone(), 1_000)),
+            Some(&expected),
+            "{place:?} {name}: {from:?} to {to:?}"
+        );
+    }
 }
