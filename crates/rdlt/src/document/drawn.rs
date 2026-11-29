@@ -1,5 +1,9 @@
 //! Drawn documents, for the round trip: every key a document takes but code transforms and SQL,
-//! whose engine transforms compare by identity, and masks by key, which need a store.
+//! whose engine transforms compare by identity, and masks by key, which need a store; each one a
+//! pipeline the engine runs, so each lowers to its plan.
+//!
+//! Names are drawn apart by what they name: a stream's by its place, a column it leaves out,
+//! one it hints, and each one a transform names by its step and its place there.
 
 use std::time::Duration;
 
@@ -17,10 +21,9 @@ fn name() -> impl Strategy<Value = String> {
     "[a-z][a-z0-9_]{0,8}"
 }
 
-/// A mask's column: a top-level name, a dot in it at times, or a path through structs.
-fn masked() -> impl Strategy<Value = ColumnPath> {
-    vec("[a-z][a-z0-9_.]{0,8}", 1..3)
-        .prop_map(|names| ColumnPath::new(names).expect("a path of a name at least"))
+/// A name of a mask's column: a dot in it at times, never at its ends or beside another.
+fn segment() -> impl Strategy<Value = String> {
+    "[a-z][a-z0-9_]{0,3}(\\.[a-z][a-z0-9_]{0,3})?"
 }
 
 fn policy() -> impl Strategy<Value = SchemaPolicy> {
@@ -58,13 +61,70 @@ fn rules() -> impl Strategy<Value = SchemaRules> {
     })
 }
 
-fn step() -> impl Strategy<Value = TransformStep> {
-    let constant = any::<i32>().prop_map(|value| Literal::Integer(i64::from(value)));
+/// A step as drawn, before the names it gives are told apart.
+#[derive(Clone, Debug)]
+enum Drawn {
+    /// Each column renamed, by a name of its own.
+    Rename(Vec<String>),
+    /// Each column masked: a top-level name, or a path through structs.
+    Mask(Vec<Vec<String>>),
+    /// Each constant's value.
+    Constant(Vec<i32>),
+}
+
+impl Drawn {
+    /// The step, the `at`th of its stream: every name it gives is its own, and every column it
+    /// masks lies within no other it masks.
+    fn step(self, at: usize) -> TransformStep {
+        match self {
+            Self::Rename(names) => TransformStep::rename(
+                names
+                    .into_iter()
+                    .enumerate()
+                    .map(|(k, name)| (format!("f{at}_{k}_{name}"), format!("t{at}_{k}"))),
+            ),
+            Self::Mask(paths) => {
+                let paths = paths.into_iter().enumerate().map(|(k, mut path)| {
+                    path[0] = format!("m{at}_{k}_{}", path[0]);
+                    ColumnPath::new(path).expect("a path of a name at least")
+                });
+                TransformStep::Mask(MaskStep::new(paths, MaskWith::Null))
+            }
+            Self::Constant(values) => TransformStep::constant(
+                values
+                    .into_iter()
+                    .enumerate()
+                    .map(|(k, value)| (format!("c{at}_{k}"), Literal::Integer(i64::from(value)))),
+            ),
+        }
+    }
+}
+
+fn steps() -> impl Strategy<Value = Vec<TransformStep>> {
+    let drawn = prop_oneof![
+        vec(name(), 1..3).prop_map(Drawn::Rename),
+        vec(vec(segment(), 1..3), 1..3).prop_map(Drawn::Mask),
+        vec(any::<i32>(), 1..3).prop_map(Drawn::Constant),
+    ];
+    vec(drawn, 0..3).prop_map(|drawn| {
+        let steps = drawn.into_iter().enumerate();
+        steps.map(|(at, drawn)| drawn.step(at)).collect()
+    })
+}
+
+/// Each of `names` after `prefix`.
+fn prefixed(prefix: &str, names: Vec<String>) -> Vec<String> {
+    names
+        .into_iter()
+        .map(|name| format!("{prefix}{name}"))
+        .collect()
+}
+
+/// The columns a stream leaves out, or those alone it keeps: one or the other.
+fn selection() -> impl Strategy<Value = (Vec<String>, Option<Vec<String>>)> {
     prop_oneof![
-        btree_map(name(), name(), 1..3).prop_map(TransformStep::rename),
-        vec(masked(), 1..3)
-            .prop_map(|columns| { TransformStep::Mask(MaskStep::new(columns, MaskWith::Null)) }),
-        btree_map(name(), constant, 1..3).prop_map(TransformStep::constant),
+        vec(name(), 0..3).prop_map(|names| (prefixed("x_", names), None)),
+        vec(name(), 1..3).prop_map(|names| (Vec::new(), Some(prefixed("i_", names)))),
     ]
 }
 
@@ -74,31 +134,32 @@ fn stream() -> impl Strategy<Value = Stream> {
         option::of(rules()),
         option::of(nested()),
         btree_map(name(), option::of(policy()), 0..3),
-        vec(name(), 0..3),
-        vec(step(), 0..3),
-        option::of(vec(name(), 0..3)),
+        selection(),
+        steps(),
     )
-        .prop_map(|(name, rules, nested, columns, exclude, steps, included)| {
-            let mut stream = Stream::new(name).exclude(exclude);
-            stream.included = included;
-            if let Some(rules) = rules {
-                stream = stream.schema(rules);
-            }
-            if let Some(nested) = nested {
-                stream = stream.nested(nested);
-            }
-            for (column, policy) in columns {
-                let entry = Column::new().hint(Hint::Int64);
-                stream = stream.column(
-                    column,
-                    match policy {
-                        Some(policy) => entry.policy(policy),
-                        None => entry,
-                    },
-                );
-            }
-            steps.into_iter().fold(stream, Stream::transform)
-        })
+        .prop_map(
+            |(name, rules, nested, columns, (exclude, included), steps)| {
+                let mut stream = Stream::new(name).exclude(exclude);
+                stream.included = included;
+                if let Some(rules) = rules {
+                    stream = stream.schema(rules);
+                }
+                if let Some(nested) = nested {
+                    stream = stream.nested(nested);
+                }
+                for (column, policy) in columns {
+                    let entry = Column::new().hint(Hint::Int64);
+                    stream = stream.column(
+                        format!("h_{column}"),
+                        match policy {
+                            Some(policy) => entry.policy(policy),
+                            None => entry,
+                        },
+                    );
+                }
+                steps.into_iter().fold(stream, Stream::transform)
+            },
+        )
 }
 
 /// A drawn document of the reference memory connectors.
@@ -123,6 +184,9 @@ pub(crate) fn documents() -> impl Strategy<Value = Document> {
             let memory = || Side::new(Connector::new("io.rapidbyte.memory"));
             let mut document = Document::new("drawn", memory(), memory());
             document.streams = streams;
+            for (at, stream) in document.streams.iter_mut().enumerate() {
+                stream.name = format!("s{at}_{}", stream.name);
+            }
             if let Some(rules) = rules {
                 document.defaults = document.defaults.schema(rules);
             }

@@ -991,29 +991,112 @@ fn the_document_s_json_schema_is_what_tools_check_one_against() {
     }
 }
 
+/// The engine's schema settings `rules` and `nested` say, as a plan holds them.
+fn engine_schema(
+    rules: Option<&SchemaRules>,
+    nested: Option<Nested>,
+) -> rdlt_engine::SchemaSettings {
+    let mut settings = rdlt_engine::SchemaSettings::new();
+    if let Some(policy) = rules.and_then(|rules| rules.policy) {
+        settings = settings.policy(match policy {
+            SchemaPolicy::Evolve => rdlt_engine::SchemaPolicy::Evolve,
+            SchemaPolicy::Freeze => rdlt_engine::SchemaPolicy::Freeze,
+            SchemaPolicy::DiscardRow => rdlt_engine::SchemaPolicy::DiscardRow,
+            SchemaPolicy::DiscardValue => rdlt_engine::SchemaPolicy::DiscardValue,
+        });
+    }
+    if let Some(unsupported) = rules.and_then(|rules| rules.on_unsupported) {
+        settings = settings.on_unsupported(match unsupported {
+            OnUnsupported::VariantColumn => rdlt_engine::OnUnsupported::VariantColumn,
+            OnUnsupported::Refuse => rdlt_engine::OnUnsupported::Refuse,
+        });
+    }
+    if let Some(nested) = nested {
+        settings = settings.nested(match nested {
+            Nested::Native => rdlt_engine::Nested::Native,
+            Nested::Json => rdlt_engine::Nested::Json,
+            Nested::Normalize { max_depth } => rdlt_engine::Nested::Normalize { max_depth },
+        });
+    }
+    settings
+}
+
+/// The engine's step a drawn `step` says.
+fn engine_step(step: &TransformStep) -> rdlt_engine::TransformStep {
+    match step {
+        TransformStep::Rename(pairs) => {
+            let pairs = pairs.iter().map(|(from, to)| (from.as_str(), to.as_str()));
+            rdlt_engine::Op::rename(pairs).into()
+        }
+        TransformStep::Mask(mask) => {
+            rdlt_engine::Op::mask(mask.columns.iter().cloned(), rdlt_engine::Mask::Null).into()
+        }
+        TransformStep::Constant(columns) => {
+            let columns = columns
+                .iter()
+                .map(|(column, value)| (column.as_str(), value.clone()));
+            rdlt_engine::Op::constant(columns).into()
+        }
+        other => panic!("no document is drawn with {other:?}"),
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(rdlt_testkit::cases(256)))]
 
-    /// A built document written as YAML reads back equal, and lowers to an equal plan.
+    /// A built document written as YAML reads back equal, and lowers to the plan it says: its
+    /// schema rules, and its streams in its order, each written, left out or kept, hinted, set and
+    /// transformed as it says.
     #[test]
-    fn a_document_written_reads_back_to_the_same_plan(document in super::drawn::documents()) {
+    fn a_document_written_reads_back_to_the_plan_it_says(document in super::drawn::documents()) {
         let written = document.to_yaml().expect("a built document writes");
         let read = Document::parse(&written).expect("a written document reads");
         prop_assert_eq!(&read, &document);
+        let names: Vec<String> = read.streams.iter().map(|stream| stream.name.clone()).collect();
+        let named = names.iter().map(|name| StreamName::new(name).expect("a stream's name"));
+        let offered = Catalog::new(named.map(StreamSpec::new).collect()).unwrap();
         let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
-        let lowered = |document: &Document| {
-            let named = document.streams.iter().filter_map(|s| StreamName::new(&s.name).ok());
-            let names: BTreeSet<StreamName> = named.collect();
-            let offered = Catalog::new(names.into_iter().map(StreamSpec::new).collect()).unwrap();
-            runtime.block_on(async {
-                let prepared = crate::lower::prepare(document, &crate::Host::new()).await;
-                prepared
-                    .and_then(|prepared| prepared.bind(&offered))
-                    .map(|lowered| (lowered.plan, lowered.config))
-                    .map_err(|error| error.code())
-            })
+        let lowered = runtime.block_on(async {
+            let prepared = crate::lower::prepare(&read, &crate::Host::new()).await?;
+            prepared.bind(&offered)
+        });
+        let plan = match lowered {
+            Ok(lowered) => lowered.plan,
+            Err(error) => {
+                let refused = format!("refused {:?}: {error}", error.code());
+                return Err(TestCaseError::fail(refused));
+            }
         };
-        prop_assert_eq!(lowered(&read), lowered(&document));
+        prop_assert_eq!(plan.pipeline().as_str(), read.pipeline.as_str());
+        let defaults = engine_schema(read.defaults.schema.as_ref(), read.defaults.nested);
+        prop_assert_eq!(plan.schema_settings(), &defaults);
+        let planned: Vec<String> = plan.streams().iter().map(|stream| stream.name().to_string()).collect();
+        prop_assert_eq!(&planned, &names);
+        let writes = match read.defaults.write {
+            Some(WriteMode::Replace) => rdlt_engine::WriteMode::Replace,
+            _ => rdlt_engine::WriteMode::Append,
+        };
+        for (stream, plan) in read.streams.iter().zip(plan.streams()) {
+            prop_assert_eq!(plan.write_mode(), writes);
+            let excluded: BTreeSet<String> = plan.excluded().map(ToString::to_string).collect();
+            prop_assert_eq!(excluded, stream.exclude.iter().cloned().collect::<BTreeSet<_>>());
+            let included: Option<BTreeSet<String>> =
+                plan.included().map(|kept| kept.iter().map(ToString::to_string).collect());
+            let asked: Option<BTreeSet<String>> =
+                stream.included.as_ref().map(|kept| kept.iter().cloned().collect());
+            prop_assert_eq!(included, asked);
+            prop_assert_eq!(plan.schema_settings(), &engine_schema(stream.schema.as_ref(), stream.nested));
+            for (column, entry) in &stream.columns {
+                let path = ColumnPath::from(column.as_str());
+                let hinted = plan.hinted(&path);
+                prop_assert_eq!(hinted, Some(&rdlt_connector::LogicalType::Int64), "{}", column);
+                let rules = entry.policy.map(|policy| SchemaRules { policy: Some(policy), on_unsupported: None });
+                let set = rules.map(|rules| engine_schema(Some(&rules), None));
+                prop_assert_eq!(plan.column_settings(&path), set.as_ref(), "{}", column);
+            }
+            let steps: Vec<rdlt_engine::TransformStep> = stream.transform.iter().map(engine_step).collect();
+            prop_assert_eq!(plan.transforms(), steps.as_slice());
+        }
     }
 
     /// Any text a document holds, however hostile to YAML's syntax, is written so it reads back:
