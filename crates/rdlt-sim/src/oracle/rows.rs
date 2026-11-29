@@ -4,6 +4,7 @@
 #[cfg(test)]
 mod tests;
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use rdlt_connector::ReadMode;
@@ -12,7 +13,7 @@ use rdlt_engine::WriteMode;
 use super::expected::{self, Chance};
 use crate::destination::completions;
 use crate::seed::Seed;
-use crate::workload::{Relaxed, Row, SimStream};
+use crate::workload::{Relaxed, Rewritten, Row, SimStream};
 use crate::world::World;
 
 /// Rows a table must hold `count` times in all, any of `rows` each time, or where `at_most`, no
@@ -69,6 +70,9 @@ fn loaded(
     stopped: bool,
     seed: Seed,
 ) -> Vec<Row> {
+    if let Some(anew) = relaxed.rewritten {
+        return rewritten(world, (stream, relaxed, anew), phase, stopped);
+    }
     if stream.write == WriteMode::Replace {
         return if stopped {
             (0..=phase).flat_map(|done| stream.all_rows(done)).collect()
@@ -92,6 +96,50 @@ fn loaded(
         loaded.extend(std::iter::repeat_n(rows, copies).flatten());
     }
     loaded
+}
+
+/// The rows the table of `stream`, written anew as `rewritten` says, holds by `phase`, as an
+/// operator left it (`relaxed`): the rows each phase it reads incrementally seals, once, and its
+/// full reads in the order they completed, each written as the stream then was: those before the
+/// switch as drawn, those since anew, a replace leaving its phase's rows alone and an append adding
+/// a copy of them; none before a reset with its tables.
+///
+/// Where the phase `stopped` short, a read in progress may have appended the phase's rows.
+fn rewritten(
+    world: &World,
+    (stream, relaxed, rewritten): (&SimStream, Relaxed, Rewritten),
+    phase: usize,
+    stopped: bool,
+) -> Vec<Row> {
+    let mut table = Vec::new();
+    for done in relaxed.reset.unwrap_or(0)..=phase {
+        if stream.reads[done] != ReadMode::Full {
+            table.extend(landing(stream, relaxed, done));
+            continue;
+        }
+        let completed = completions(world, &stream.name, done);
+        let before = match done.cmp(&rewritten.phase) {
+            Ordering::Less => completed,
+            Ordering::Equal => rewritten.before.min(completed),
+            Ordering::Greater => 0,
+        };
+        for (reads, write) in [
+            (before, stream.write),
+            (completed - before, rewritten.write),
+        ] {
+            for _ in 0..reads {
+                if write == WriteMode::Replace {
+                    table = stream.all_rows(done);
+                } else {
+                    table.extend(landing(stream, relaxed, done));
+                }
+            }
+        }
+    }
+    if stopped {
+        table.extend(stream.all_rows(phase));
+    }
+    table
 }
 
 /// Checks that no stream read in full in `phase` completed its read more often than its
@@ -166,7 +214,8 @@ impl Landed {
 /// where there is none, as an operator left it (`relaxed`), each as often: every row of each full
 /// read completed since, and those its incremental reads sealed since.
 ///
-/// Where the phase `stopped` short, a full read may be in progress too.
+/// Where the phase `stopped` short, a full read may be in progress too, and where an operator wrote
+/// the stream anew in it, a read its runs began the other way and left, each beside the other.
 pub(super) fn landed(
     world: &World,
     (index, relaxed): (usize, Relaxed),
@@ -178,7 +227,8 @@ pub(super) fn landed(
     if stream.reads[phase] == ReadMode::Full {
         let completed = before.map_or(0, |landed| landed.completed[index]);
         let copies = completions(world, &stream.name, phase).saturating_sub(completed);
-        let copies = copies + usize::from(stopped);
+        let rewritten = relaxed.rewritten.map(|rewritten| rewritten.phase);
+        let copies = copies + usize::from(stopped) + usize::from(rewritten == Some(phase));
         return std::iter::repeat_n(stream.all_rows(phase), copies)
             .flatten()
             .collect();

@@ -219,6 +219,11 @@ impl Simulation {
             .filter(|(_, scopes)| !scopes.is_empty())
             .collect();
         let (index, scopes) = pick(&mut rng, &resettable)?;
+        // A stream drawn to be written anew is not reset, before its switch or after, as the model
+        // follows its full reads in their order; the pick is made first, so no seed's draws move.
+        if self.rewriting.drawn.contains_key(index) {
+            return None;
+        }
         let scope = pick(&mut rng, scopes)
             .copied()
             .unwrap_or(ResetScope::Tables);

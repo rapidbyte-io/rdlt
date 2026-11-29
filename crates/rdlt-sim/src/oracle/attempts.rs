@@ -380,9 +380,12 @@ pub(super) fn plan(
         .map(|(_, (stream, relaxed))| {
             let name = StreamName::new(&stream.name).expect("valid stream name");
             let settings = stream.schema.relaxing(stream.pipeline, *relaxed);
+            let write = relaxed
+                .rewritten
+                .map_or(stream.write, |rewritten| rewritten.write);
             let mut plan = StreamPlan::new(name)
                 .read(stream.reads[phase])
-                .write(stream.write)
+                .write(write)
                 .schema(settings.engine());
             for drift in &stream.drift {
                 let column = ColumnPath::from(drift.name.as_str());

@@ -1,17 +1,17 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::panic::AssertUnwindSafe;
 
 use rdlt_connector::{GenerationId, PipelineId, ReadMode};
 use rdlt_engine::WriteMode;
 
 use super::{check_completed, groups, merged};
-use crate::destination::complete;
+use crate::destination::{complete, completions};
 use crate::oracle::PIPELINES;
 use crate::rng::SplitMix64;
 use crate::seed::Seed;
 use crate::swarm::Features;
-use crate::workload::{PHASES, Relaxed, SimStream, Workload};
-use crate::world::World;
+use crate::workload::{PHASES, Relaxed, Rewritten, SimStream, Workload};
+use crate::world::{Registered, World};
 
 /// A merge stream whose partitions share keys, with rows in more than one partition.
 fn shared() -> SimStream {
@@ -146,4 +146,109 @@ fn a_stream_read_in_full_twice_by_one_run_fails_the_seed_though_the_model_holds_
     // A run a reset raced reads the stream in full again once the reset ends its read.
     relaxed[index].raced = Some(0);
     check_completed(world, (&started, &succeeded, &relaxed), 0, seed);
+}
+
+/// A world registered as `name` with a stream written as `write` and read in full in every
+/// phase, with rows in each; the stream's index.
+fn read_in_full(name: &str, write: WriteMode) -> (Registered, usize) {
+    (0..)
+        .find_map(|seed| {
+            let registered = World::register(&format!("{name}-{seed}"), &mut SplitMix64::new(seed));
+            let streams = &registered.world().workload.streams;
+            let index = streams.iter().position(|stream| {
+                stream.reads == [ReadMode::Full; PHASES]
+                    && stream.write == write
+                    && stream.drift.is_empty()
+                    && !stream.all_rows(0).is_empty()
+                    && !stream.all_rows(1).is_empty()
+            })?;
+            Some((registered, index))
+        })
+        .expect("some seed reads such a stream in full in every phase")
+}
+
+/// How often the groups `held` hold each row, by its identity.
+fn counted(held: &[super::Group]) -> BTreeMap<String, usize> {
+    held.iter()
+        .map(|group| (super::expected::ident(&group.rows[0]), group.count))
+        .collect()
+}
+
+/// How often the rows of `stream`'s `phases` are held by a table holding each phase's as often
+/// as the list says.
+fn copies(stream: &SimStream, phases: &[(usize, usize)]) -> BTreeMap<String, usize> {
+    let mut copies = BTreeMap::new();
+    for &(phase, times) in phases {
+        let rows = stream.all_rows(phase);
+        let kept = rows.iter().filter(|row| stream.reshaping.keeps(row));
+        for row in kept.filter(|row| super::expected::dropped(stream, row) != super::Chance::Surely)
+        {
+            *copies.entry(super::expected::ident(row)).or_default() += times;
+        }
+    }
+    copies
+}
+
+#[test]
+fn a_stream_written_anew_holds_its_reads_each_as_the_stream_was_written_as_it_completed() {
+    let seed = Seed::new(0);
+    // Completes `reads` full reads of `stream`, of the pipeline that loads it, in `phase`.
+    let completing = |world: &World, (index, name): (usize, &str), phase: usize, reads: u64| {
+        let pipeline = PipelineId::parse(PIPELINES[index % world.workload.pipelines]).unwrap();
+        let first = u64::try_from(completions(world, name, phase)).unwrap();
+        let phased = 100 * u64::try_from(phase).unwrap();
+        for generation in first..first + reads {
+            complete(
+                world,
+                &pipeline,
+                (name, phase),
+                GenerationId(phased + generation),
+            );
+        }
+    };
+    // Appended in the first phase and once in the second, then replaced there.
+    let (registered, index) = read_in_full("appended-then-replaced", WriteMode::Append);
+    let (world, stream) = (
+        registered.world(),
+        &registered.world().workload.streams[index],
+    );
+    completing(world, (index, &stream.name), 0, 1);
+    completing(world, (index, &stream.name), 1, 2);
+    let replaced = Relaxed {
+        rewritten: Some(Rewritten {
+            phase: 1,
+            write: WriteMode::Replace,
+            before: 1,
+        }),
+        ..Relaxed::default()
+    };
+    let held = groups(world, (stream, replaced), 1, false, seed);
+    assert_eq!(counted(&held), copies(stream, &[(1, 1)]));
+    // Stopped short in the phase, a read in progress may have appended.
+    let stopped = groups(world, (stream, replaced), 1, true, seed);
+    assert!(stopped.iter().all(|group| group.at_most));
+    assert_eq!(counted(&stopped), copies(stream, &[(1, 2)]));
+    drop(registered);
+    // Replaced in the first phase, then appended twice in the second, written anew before a read
+    // of it there completed, and so on what the first left.
+    let (registered, index) = read_in_full("replaced-then-appended", WriteMode::Replace);
+    let (world, stream) = (
+        registered.world(),
+        &registered.world().workload.streams[index],
+    );
+    completing(world, (index, &stream.name), 0, 1);
+    completing(world, (index, &stream.name), 1, 2);
+    let appended = |before| Relaxed {
+        rewritten: Some(Rewritten {
+            phase: 1,
+            write: WriteMode::Append,
+            before,
+        }),
+        ..Relaxed::default()
+    };
+    let held = groups(world, (stream, appended(0)), 1, false, seed);
+    assert_eq!(counted(&held), copies(stream, &[(0, 1), (1, 2)]));
+    // Written anew once a replace of the phase had completed: its rows, and an append of them.
+    let held = groups(world, (stream, appended(1)), 1, false, seed);
+    assert_eq!(counted(&held), copies(stream, &[(1, 2)]));
 }

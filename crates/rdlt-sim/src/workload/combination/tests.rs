@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use rdlt_connector::ReadMode;
 use rdlt_engine::WriteMode;
 
-use super::{Combination, End, Ends, SWEPT, unreached};
-use crate::reached::Reached;
+use super::{Combination, End, Ends, REWRITES, SWEPT, unreached, unrewritten};
+use crate::reached::{Reach, Reached};
 use crate::rng::SplitMix64;
 use crate::swarm::Features;
 use crate::workload::{SimStream, Workload};
@@ -117,4 +117,17 @@ fn a_combination_is_unreached_until_some_seed_reached_it() {
             all
         });
     assert!(unreached([everything]).is_empty());
+}
+
+#[test]
+fn a_way_a_stream_is_written_anew_is_unreached_until_some_seed_reached_it() {
+    assert_eq!(unrewritten([Reached::default()]), REWRITES);
+    let mut reached = Reached::default();
+    reached.add(Reach::ReplacedThenAppended);
+    assert_eq!(
+        unrewritten([Reached::default(), reached]),
+        [Reach::AppendedThenReplaced]
+    );
+    reached.add(Reach::AppendedThenReplaced);
+    assert!(unrewritten([reached]).is_empty());
 }

@@ -67,6 +67,16 @@ pub(super) fn names(
     }
 }
 
+/// Whether any pipeline's state records a full read of `stream` in progress.
+pub(crate) fn reads_in_progress_of(world: &World, stream: &StreamName) -> bool {
+    let key = StateKey::Generation(stream.clone()).encode();
+    let store = world.store.lock();
+    store
+        .pipelines
+        .values()
+        .any(|pipeline| pipeline.state.contains_key(&key))
+}
+
 /// Whether any pipeline's state records a full read in progress.
 pub(crate) fn reads_in_progress(world: &World) -> bool {
     let store = world.store.lock();

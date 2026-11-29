@@ -31,7 +31,7 @@ use rdlt_connector::ReadMode;
 use rdlt_engine::WriteMode;
 
 use super::{PHASES, SimStream};
-use crate::reached::Reached;
+use crate::reached::{Reach, Reached};
 
 /// How many seeds a sweep runs at least for [`unreached`] to hold it to every combination: a
 /// pull request's shard, and so each of the nightly's and `just ci`'s sweep too.
@@ -39,7 +39,9 @@ use crate::reached::Reached;
 /// A shorter sweep, as the simulation recipe's and the coverage run's of a thousand seeds, is held
 /// to none: the rarest combination is reached about five times in a thousand seeds, so a change to
 /// the draws would miss one about once in 95, where 2500 seeds miss one about once in two hundred
-/// thousand.
+/// thousand. Each way of [`REWRITES`] is reached about 50 and 85 times in 2500 seeds, and at least
+/// 19 and 42 times by what the seeds replayed to measure it bound, so a sweep that long misses
+/// one under once in a hundred million: [`unrewritten`] holds it to them too.
 pub const SWEPT: usize = 2500;
 
 /// How a stream is read and written, as a sweep reaches it.
@@ -188,6 +190,19 @@ pub fn unreached(reached: impl IntoIterator<Item = Reached>) -> Vec<Combination>
                 .iter()
                 .any(|reached| reached.has_combination(*combination))
         })
+        .collect()
+}
+
+/// The ways a stream is written anew part way that a long sweep must reach too: appended, then
+/// replaced, and replaced, then appended, each while a full read its runs began was left part way.
+pub const REWRITES: [Reach; 2] = [Reach::AppendedThenReplaced, Reach::ReplacedThenAppended];
+
+/// The ways of [`REWRITES`] none of `reached` reached, in their order.
+pub fn unrewritten(reached: impl IntoIterator<Item = Reached>) -> Vec<Reach> {
+    let every: Vec<Reached> = reached.into_iter().collect();
+    REWRITES
+        .into_iter()
+        .filter(|rewrite| !every.iter().any(|reached| reached.has(*rewrite)))
         .collect()
 }
 

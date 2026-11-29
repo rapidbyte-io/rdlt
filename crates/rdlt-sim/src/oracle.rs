@@ -20,6 +20,7 @@ mod refusals;
 mod replanned;
 mod reports;
 mod reset;
+mod rewritten;
 mod rows;
 mod scenario;
 mod settle;
@@ -60,6 +61,7 @@ pub(crate) use memory::beyond_charge;
 pub use memory::{Held, TRACE_VAR};
 pub(crate) use memory::{Kept, Window, account, aside, charged, freed};
 pub use pressure::Checked;
+use rewritten::{Rewriting, rewriting};
 use rows::{Landed, check_completed};
 use scenario::{Scenario, pick};
 use settle::settled;
@@ -173,6 +175,7 @@ async fn simulate(seed: Seed, env: Arc<SimEnv>, net: Option<Arc<Net>>, threaded:
         succeeded: vec![vec![0; world.workload.pipelines]; PHASES],
         started: vec![vec![0; world.workload.pipelines]; PHASES],
         swapping,
+        rewriting: rewriting(seed, &world.workload),
         world,
         name,
         budget,
@@ -219,6 +222,8 @@ struct Simulation {
     started: Vec<Vec<u64>>,
     /// The streams whose churning source swaps their partitions, naming fewer than all at once.
     swapping: Swapping,
+    /// The streams an operator writes anew part way, and where it did while a read was left so.
+    rewriting: Rewriting,
     /// Bytes: the engine's memory budget, which no run reserves more than.
     budget: u64,
     /// What its runs left: their trace, their waits on the budget, and the last one's length.
@@ -279,6 +284,7 @@ impl Simulation {
             stopped = stopped_short;
             settled(seed, &self.world, self.placing.as_ref()).await;
             check_contents(&self.world, &self.relaxed, phase, stopped, seed);
+            self.checked_rewrites(phase, stopped);
             check_completed(
                 &self.world,
                 (&self.started, &self.succeeded, &self.relaxed),
@@ -307,8 +313,16 @@ impl Simulation {
             stopped = self.again(last, rng, Some(&landed)).await;
         }
         if !stopped {
-            for stream in &self.world.workload.streams {
-                self.world.reach_combination(&stream.name);
+            let streams = self.world.workload.streams.iter().zip(&self.relaxed);
+            // A stream written anew in its first phase was not held there as its combination
+            // writes it.
+            for (stream, relaxed) in streams {
+                if relaxed
+                    .rewritten
+                    .is_none_or(|rewritten| rewritten.phase > 0)
+                {
+                    self.world.reach_combination(&stream.name);
+                }
             }
         }
         if !stopped && Box::pin(self.reset(seed, last)).await {
@@ -328,6 +342,7 @@ impl Simulation {
         let (reports, stopped) = self.converge(phase, rng).await;
         settled(seed, &self.world, self.placing.as_ref()).await;
         check_contents(&self.world, &self.relaxed, phase, stopped, seed);
+        self.checked_rewrites(phase, stopped);
         check_completed(
             &self.world,
             (&self.started, &self.succeeded, &self.relaxed),
@@ -381,6 +396,9 @@ impl Simulation {
             let pending = succeeded.contains(&false) || reads_in_progress(&self.world);
             if !pending {
                 break;
+            }
+            for pipeline in self.rewrite(phase) {
+                succeeded[pipeline] = false;
             }
             let disrupted = faults.faulty(runs);
             self.world.set_faulty(disrupted && features.faults);
@@ -484,9 +502,13 @@ fn check_discards(
     seed: Seed,
     landed: Option<&Landed>,
 ) {
-    let complete = world.workload.features.reports_complete() && !stopped;
     let streams = world.workload.streams.iter().zip(relaxed).enumerate();
     for (index, (stream, relaxed)) in streams {
+        // A stream written anew in the phase may have committed part of a read its runs began the
+        // other way and then left, which a report counts beside the reads the phase completed.
+        let complete = world.workload.features.reports_complete()
+            && !stopped
+            && relaxed.rewritten.map(|rewritten| rewritten.phase) != Some(phase);
         let counted = reports
             .iter()
             .filter_map(|report| report.streams.get(&stream.name))
