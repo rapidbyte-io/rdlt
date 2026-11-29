@@ -272,6 +272,7 @@ impl Resolver {
             return Ok(original.map_or(Route::Skip, Route::Column));
         }
         let original = if let Some(original) = original {
+            self.identifies(column, &draft.column_type(original))?;
             original
         } else {
             if let Some(route) = self.admit(column, model, creation)? {
@@ -285,9 +286,10 @@ impl Resolver {
         self.place(draft, column, original)
     }
 
-    /// Refuses a merge key column of `logical`, JSON, for a normalized stream's table: its rows
-    /// merge by the key as stored, where JSON's `1` and `1.0` differ, while their child rows
-    /// follow the root id the key's values give, where they are one value.
+    /// Refuses a merge key column of `logical`, JSON, for a normalized stream's table, whether
+    /// added or already held: its rows merge by the key as stored, where JSON's `1` and `1.0`
+    /// differ, while their child rows follow the root id the key's values give, where they are
+    /// one value.
     fn identifies(&self, column: &Arriving<'_>, logical: &LogicalType) -> Result<(), Error> {
         if column.is_key && self.meta.id.is_some() && *logical == LogicalType::Json {
             let detail = "a merge key stored as JSON cannot identify a normalized stream's rows";

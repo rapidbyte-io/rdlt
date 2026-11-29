@@ -245,6 +245,26 @@ async fn a_merge_into_roots_identified_by_position_is_refused_until_the_streams_
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_merge_key_already_stored_as_json_is_refused_once_its_stream_normalizes() {
+    let store = "json_key_kept";
+    let pushed = |push: &str| vec![BatchStream::json("events", &[push]).primary_key(&["id"])];
+    // Ids that mix kinds in one push make the key a column of JSON, which merges by its text.
+    let mixed = [r#"{"id":1}"#, r#"{"id":"x"}"#].join("\n");
+    let merged = stream("events").write(WriteMode::Merge);
+    succeeded(&load(store, pushed(&mixed), vec![merged]).await);
+    let nested = r#"{"id":1,"items":[{"sku":"a"}]}"#;
+    let normalized_merge = vec![normalized("events").write(WriteMode::Merge)];
+    let refused = load(store, pushed(nested), normalized_merge).await;
+    assert_eq!(refused.report.status, RunStatus::Failed);
+    let error = refused.error.expect("the merge is refused");
+    assert_eq!(
+        (error.kind(), error.code()),
+        (ErrorKind::Schema, Some(codes::MERGE_KEY_JSON))
+    );
+    assert_eq!(published_json(store, "events").len(), 2, "nothing changed");
+}
+
+#[tokio::test(start_paused = true)]
 async fn rows_loaded_twice_without_a_merge_are_identified_apart() {
     let push = r#"{"id":1,"items":[{"sku":"x"}]}"#;
     let pushed = || BatchStream::json("events", &[push]).primary_key(&["id"]);
