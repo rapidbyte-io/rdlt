@@ -50,11 +50,12 @@ seed, with connectors in the engine's process.
   - With faults, a fault driver disrupts the network while each faulty run of a phase lasts, each
     run that follows a streaming source, and each reset with the runs it races: partitions both ways
     and one way, messages held and released late, and connectors that crash, dropping their listener
-    and every connection at once, or stop gracefully, then start again. A crash leaves the calls a
-    connector had begun to run to their end: turmoil's own crash of a host, which would end them
-    too, needs the simulation to step turmoil itself. Each fault lasts up to twice the host's
-    patience, so the host notices some and not others. The network heals before the runs that must
-    succeed.
+    and every connection at once, or stop gracefully, then start again. A crash ends each call the
+    connector was answering with its connection, a commit under way among them, which then never
+    lands; what a read or a write set going of its own runs on until it finds the connection gone.
+    Turmoil's own crash of a host would need the simulation to step turmoil itself. Each fault
+    lasts up to twice the host's patience, so the host notices some and not others. The network
+    heals before the runs that must succeed.
   - With faults, one placement in twenty goes to a peer that stalls, on a host of its own the
     fault driver never disrupts. It serves both connectors through `serve_connection`, behind a
     transport that drops every frame answering a call after the configuration, and passes pings

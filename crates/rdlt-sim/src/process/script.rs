@@ -27,9 +27,19 @@ use crate::rng::SplitMix64;
 /// Bytes a played socket or standard stream holds before its writer waits, as a pipe's buffer.
 const PIPE: usize = 64 * 1024;
 
+/// Milliseconds: below how long a played socket takes to carry what was written to it.
+const CARRYING: u64 = 4;
+
+/// What the draws of how long a played socket takes to carry each write mix into its process's
+/// seed: "carry" in ASCII.
+const CARRIED: u64 = 0x0063_6172_7279;
+
 /// What plays one side's processes, and what the simulation does to those still running.
 pub(super) struct Script {
     rng: Mutex<SplitMix64>,
+    /// What each process's draws of how long its socket carries a write take derive from, apart
+    /// from `rng`, so the processes a seed played before draw as they did.
+    carrying: u64,
     #[cfg(test)]
     first: u32,
     pids: AtomicU32,
@@ -103,6 +113,7 @@ impl Script {
     pub(super) fn new(seed: u64, first: u32, serving: Serving, installed: Installed) -> Self {
         Self {
             rng: Mutex::new(SplitMix64::new(seed)),
+            carrying: seed ^ CARRIED,
             #[cfg(test)]
             first,
             pids: AtomicU32::new(first),
@@ -165,7 +176,8 @@ impl Script {
             .with_destination(Box::new(destination));
         let limits = limits(&playing.args);
         let serving = tokio::spawn(serve_connection(Arc::new(served), serving_end, limits));
-        let relaying = tokio::spawn(relay(connector, served_end, Arc::clone(&control)));
+        let carrying = self.carrying ^ u64::from(id);
+        let relaying = tokio::spawn(relay(connector, served_end, Arc::clone(&control), carrying));
         tokio::spawn(life(Life {
             playing,
             control,
@@ -250,12 +262,14 @@ impl DestinationFactory for Saying<dyn DestinationFactory> {
     }
 }
 
-/// Carries what `from` reads to `to` until either ends, holding it while the process is stalled,
-/// as a stopped process reads and writes nothing.
+/// Carries what `from` reads to `to` until either ends, each read after a while `latency` draws,
+/// as a socket between processes takes, and held while the process is stalled, as a stopped
+/// process reads and writes nothing.
 async fn carry(
     mut from: impl AsyncRead + Unpin,
     mut to: impl AsyncWrite + Unpin,
     control: &Control,
+    mut latency: SplitMix64,
 ) {
     let mut buffer = vec![0; 16 * 1024];
     loop {
@@ -263,6 +277,10 @@ async fn carry(
             Ok(0) | Err(_) => break,
             Ok(read) => read,
         };
+        let carried = Duration::from_millis(latency.below(CARRYING));
+        if !carried.is_zero() {
+            tokio::time::sleep(carried).await;
+        }
         control.going().await;
         if to.write_all(&buffer[..read]).await.is_err() {
             break;
@@ -272,13 +290,13 @@ async fn carry(
 }
 
 /// Carries bytes both ways between the connector's end of the host's socket and the served
-/// connector.
-async fn relay(host: DuplexStream, served: DuplexStream, control: Arc<Control>) {
+/// connector, each way after the whiles drawn from `carrying`.
+async fn relay(host: DuplexStream, served: DuplexStream, control: Arc<Control>, carrying: u64) {
     let (from_host, to_host) = tokio::io::split(host);
     let (from_served, to_served) = tokio::io::split(served);
     tokio::join!(
-        carry(from_host, to_served, &control),
-        carry(from_served, to_host, &control)
+        carry(from_host, to_served, &control, SplitMix64::new(carrying)),
+        carry(from_served, to_host, &control, SplitMix64::new(!carrying))
     );
 }
 
@@ -361,7 +379,8 @@ async fn life(life: Life) {
     let end = loop {
         tokio::select! {
             biased;
-            // A kill ends the process at once, whatever it was doing; a stop comes next.
+            // A kill ends the process at once: each call it was answering ends with its
+            // connection, a commit under way among them; a stop comes next.
             () = killed(playing.killed.as_ref()) => break End::Killed,
             () = playing.stopped.cancelled() => break End::Stopped,
             () = control.ends.notified() => break End::Exited,

@@ -325,7 +325,7 @@ async fn listen(net: Arc<Net>, side: Side) -> turmoil::Result {
         let draining = tokio::select! {
             biased;
             // Dropping the serving drops its listener and every connection at once, as a crashed
-            // process does; calls it had begun run to their end.
+            // process does: each call it was answering ends with its connection.
             () = net.connectors.crashed(side, crashes) => false,
             () = &mut serving => false,
             // Stopping, it let go of the address: the next listens while it drains.

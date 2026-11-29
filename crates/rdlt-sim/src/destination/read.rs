@@ -105,6 +105,12 @@ pub(crate) fn complete(
     completed.or_default().insert(generation);
 }
 
+/// The receipt of `pipeline`'s last commit that landed, where one has.
+#[cfg(test)]
+pub(crate) fn landed(world: &World, pipeline: &PipelineId) -> Option<rdlt_connector::Receipt> {
+    world.store.lock().fence(pipeline).landed
+}
+
 /// The rows every commit so far published, by the stream whose table, or child table, took them.
 pub(crate) fn published_rows(world: &World) -> BTreeMap<String, u64> {
     world.store.lock().rows_published.clone()

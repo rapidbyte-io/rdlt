@@ -31,11 +31,11 @@ use crate::world::{FaultPoint, World};
 
 pub(crate) use cells::WRITTEN;
 pub use cells::{Cells, Stored};
-#[cfg(test)]
-pub(crate) use read::complete;
 pub use read::completions;
 pub(crate) use read::{Published, published_table, table_paths};
 pub(crate) use read::{committed_next, published_rows, reads_in_progress, records};
+#[cfg(test)]
+pub(crate) use read::{complete, landed};
 pub use store::Digest;
 use store::Staged;
 pub(crate) use store::Store;
