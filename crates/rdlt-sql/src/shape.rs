@@ -270,7 +270,8 @@ fn scalar(data_type: &DataType) -> Option<DataType> {
 }
 
 /// Whether `data_type` is a listed scalar type as DataFusion plans it: a timestamp only at a
-/// precision it plans, and a time only of none and no time zone.
+/// precision it plans, a time only of none and no time zone, and text of no length, which
+/// DataFusion would not cut its values to.
 fn as_planned(data_type: &DataType) -> bool {
     match data_type {
         DataType::Timestamp(precision, _) => planned(*precision),
@@ -278,6 +279,8 @@ fn as_planned(data_type: &DataType) -> bool {
             precision.is_none()
                 && matches!(zone, TimezoneInfo::None | TimezoneInfo::WithoutTimeZone)
         }
+        DataType::Char(length) | DataType::Varchar(length) => length.is_none(),
+        DataType::String(length) => length.is_none(),
         other => timeless(other),
     }
 }
@@ -319,25 +322,22 @@ fn timeless(data_type: &DataType) -> bool {
             | DataType::Float8
             | DataType::Decimal(_)
             | DataType::Numeric(_)
-            | DataType::Char(_)
-            | DataType::Varchar(_)
             | DataType::Text
-            | DataType::String(_)
             | DataType::Date
     )
 }
 
 /// The listed scalar type `data_type` spells otherwise, as DataFusion plans it, where it is one:
-/// a timestamp only at a precision DataFusion plans.
+/// a timestamp only at a precision DataFusion plans, and text only of no length.
 fn respelled(data_type: &DataType) -> Option<DataType> {
     let listed = match data_type {
-        DataType::Character(length) => DataType::Char(*length),
-        DataType::CharacterVarying(length)
-        | DataType::CharVarying(length)
-        | DataType::Nvarchar(length) => DataType::Varchar(*length),
-        DataType::CharacterLargeObject(_)
-        | DataType::CharLargeObject(_)
-        | DataType::Clob(_)
+        DataType::Character(None) => DataType::Char(None),
+        DataType::CharacterVarying(None)
+        | DataType::CharVarying(None)
+        | DataType::Nvarchar(None) => DataType::Varchar(None),
+        DataType::CharacterLargeObject(None)
+        | DataType::CharLargeObject(None)
+        | DataType::Clob(None)
         | DataType::TinyText
         | DataType::MediumText
         | DataType::LongText => DataType::Text,

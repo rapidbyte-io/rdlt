@@ -45,10 +45,9 @@ const LISTED: &[&str] = &[
 /// Other names of listed types, which DataFusion does not plan as they are written.
 const SPELLED: &[&str] = &[
     "CHARACTER",
-    "CHARACTER(3)",
-    "CHARACTER VARYING(10)",
-    "CHAR VARYING(10)",
-    "NVARCHAR(10)",
+    "CHARACTER VARYING",
+    "CHAR VARYING",
+    "NVARCHAR",
     "CHARACTER LARGE OBJECT",
     "CHAR LARGE OBJECT",
     "CLOB",
@@ -119,6 +118,18 @@ fn a_cast_to_any_other_type_is_refused_naming_no_type() {
         "MEDIUMINT",
         "BYTEA",
         "secret_type",
+        // A text type with a length, which a cast would not cut its values to.
+        "CHAR(3)",
+        "VARCHAR(4)",
+        "VARCHAR(MAX)",
+        "STRING(5)",
+        "CHARACTER(3)",
+        "CHARACTER VARYING(10)",
+        "CHAR VARYING(10)",
+        "NVARCHAR(10)",
+        "CHARACTER LARGE OBJECT(10)",
+        "CHAR LARGE OBJECT(10)",
+        "CLOB(10)",
     ];
     for other in others {
         let text = format!("SELECT CAST(n AS {other}) AS x FROM input");

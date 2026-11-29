@@ -226,10 +226,11 @@ determinism under simulation whatever the configuration says.
     bits, as DataFusion reads it, while `UINT8`, `INT16`, `INT32` and `INT64` count their bits.
     `INTERVAL`, binary, `MEDIUMINT`, `BIGNUMERIC`, a timestamp or a `DATETIME` at a precision
     DataFusion does not plan (`TIMESTAMP(5)`), a time with a precision or a time zone
-    (`TIME(2)`), and every nested type are refused when the query is parsed. A column sharing
-    its name with a type that holds others, such as `map`, `table` or `tuple`, is quoted where
-    `(` or `<` follows it, as in `"map" < 5`; one named `interval`, or as a keyword whose syntax
-    holds expressions, such as `cast`, is quoted anywhere.
+    (`TIME(2)`), text of a length (`VARCHAR(4)`), which DataFusion would not cut its values to
+    as `left(x, 4)` does, and every nested type are refused when the query is parsed. A column
+    sharing its name with a type that holds others, such as `map`, `table` or `tuple`, is quoted
+    where `(` or `<` follows it, as in `"map" < 5`; one named `interval`, or as a keyword whose
+    syntax holds expressions, such as `cast`, is quoted anywhere.
     The parser builds a chain such as `a + b + c` in a loop, as deep as it is long, which its
     recursion limit does not bound, so the depth is measured on the parsed tree: each expression
     lies within as many as lie above it, and a chain of operators is as deep as it has
