@@ -142,3 +142,43 @@ fn every_visitor_tree_refuses_a_record_that_is_not_an_object() {
     });
     assert_eq!(observed, not_objects);
 }
+
+#[test]
+fn a_float_is_confirmed_exactly_only_in_a_record_long_enough_to_misread_its_exponent() {
+    // Whether a record of `bytes` bytes holding `text`, after the fast parse read `float` from it,
+    // is parsed again exactly.
+    let reparsed = |float: Option<f64>, text: &str, bytes: usize| {
+        let context = Context::new(Meter::new(0), Columns::new(0));
+        if let Some(float) = float {
+            context.float(float);
+        }
+        let record = format!("{text}{}", " ".repeat(bytes - text.len()));
+        context.confirm(record.as_bytes());
+        context.imprecise()
+    };
+    let cases = [
+        (Some(1.5), "1e12345", 512, true),
+        (Some(1.5), "1E-12345", 512, true),
+        (Some(1.5), "1e+012345", 512, true),
+        // Shorter, its mantissa cannot bring an exponent it misreads within a float's range.
+        (Some(1.5), "1e12345", 511, false),
+        // Four significant digits, read exactly.
+        (Some(1.5), "1e01234", 512, false),
+        // No digit before the `e`, or no float read.
+        (Some(1.5), "e12345", 512, false),
+        (None, "1e12345", 512, false),
+    ];
+    for (float, text, bytes, expected) in cases {
+        assert_eq!(
+            reparsed(float, text, bytes),
+            expected,
+            "{text} in {bytes} bytes, {float:?} read"
+        );
+    }
+    // What the record held is forgotten once it is confirmed.
+    let context = Context::new(Meter::new(0), Columns::new(0));
+    context.float(1.5);
+    context.confirm(b"{}");
+    context.confirm(format!("1e12345{}", " ".repeat(505)).as_bytes());
+    assert!(!context.imprecise());
+}

@@ -88,9 +88,12 @@ is built and read as it was written:
   holds, is refused, `limit_exceeded`, as its push arrives, whatever the stream does with it: the
   check of an Arrow column of JSON refuses it, and so does the shredder's exact parse. The fast
   parse reads such a number as zero, so a record where it read a float of zero and whose text
-  holds a digit, an `e` and more than 18 digits is parsed exactly. A float is hashed by the canonical text of its shortest
-  JSON text, a tie going to the even digit as JSON writers break it (`ryu`), so a float and the
-  JSON text a writer makes of it hash alike.
+  holds a digit, an `e` and more than 18 digits is parsed exactly. It reads an exponent of more
+  than four significant digits as its first four, which a mantissa of 650 digits or more brings
+  within a float's range, so a record of 512 bytes or more where it read a float and whose text
+  holds such an exponent after a digit is parsed exactly too. A float is hashed by the canonical
+  text of its shortest JSON text, a tie going to the even digit as JSON writers break it
+  (`ryu`), so a float and the JSON text a writer makes of it hash alike.
 - **A JSON column's numbers are kept as written.** A chunk whose column of JSON holds a float is
   built by the exact parse, which renders each number as its text was written; rendering a float
   without its text is an internal error, never a rounding. A number with a fraction or exponent

@@ -476,6 +476,20 @@ fn integers_beyond_38_digits_read_exactly_as_76_digit_decimals_and_beyond_those_
     }
 }
 
+/// Numbers whose mantissa cancels an exponent of more significant digits than the fast parse
+/// reads, or as many: beyond a float's range, within it, or a whole float, read exactly.
+fn cancelling() -> Vec<String> {
+    let zeros = |count: usize| "0".repeat(count);
+    vec![
+        format!("0.{}1e10000", zeros(1000)),
+        format!("1{}e-10000", zeros(700)),
+        format!("0.{}1e12346", zeros(12_345)),
+        format!("0.{}1e1000{}", zeros(1000), zeros(15)),
+        format!("0.{}1e01234", zeros(1000)),
+        format!("-1{}e-1234", zeros(1000)),
+    ]
+}
+
 #[test]
 fn a_number_reads_alike_whether_or_not_its_chunk_is_parsed_exactly() {
     // The integer beyond 64 bits sends its chunk, from its record on, through the exact parse.
@@ -498,7 +512,11 @@ fn a_number_reads_alike_whether_or_not_its_chunk_is_parsed_exactly() {
         "1.8e308",
         "12345678901234567890",
         "-9223372036854775809",
-    ] {
+    ]
+    .map(str::to_owned)
+    .into_iter()
+    .chain(cancelling())
+    {
         let fast = shredded(&[Bytes::from(format!("{{\"n\":{number}}}"))], 1 << 20);
         let beside = shredded(
             &[Bytes::from(format!(

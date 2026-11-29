@@ -45,6 +45,8 @@ pub(crate) struct Context {
     /// Whether the fast parse read a whole float of magnitude [`ROUNDED_FROM`] or more since the
     /// last record was confirmed.
     rounded: Cell<bool>,
+    /// Whether the fast parse read a float since the last record was confirmed.
+    floated: Cell<bool>,
     /// Whether a value of a column that stopped building held a float.
     json_floats: Cell<bool>,
     /// The text of the float the exact parse noted last, which JSON text renders as it was
@@ -64,6 +66,15 @@ pub(crate) struct Context {
 /// rounding it: 2⁶³, below which every integer parses exactly.
 const ROUNDED_FROM: f64 = 9_223_372_036_854_775_808.0;
 
+/// Digits: the most significant digits of an exponent the fast parse reads, which stops adding
+/// digits once the exponent is a thousand or more, so it reads `1e12345` as `1e1234`.
+const READ_EXPONENT_DIGITS: usize = 4;
+
+/// Bytes: fewer than any record takes that holds a number whose exponent the fast parse misreads
+/// to another value, as only a mantissa of 650 digits or more brings an exponent of a thousand or
+/// more within a float's range.
+const MISREAD_RECORD_BYTES: usize = 512;
+
 /// The integers a 38-digit decimal holds are below this in magnitude.
 pub(crate) const DECIMAL_LIMIT: u128 = 100_000_000_000_000_000_000_000_000_000_000_000_000;
 
@@ -76,6 +87,7 @@ impl Context {
             imprecise: Cell::new(false),
             zeroed: Cell::new(false),
             rounded: Cell::new(false),
+            floated: Cell::new(false),
             json_floats: Cell::new(false),
             number: RefCell::new(String::new()),
             noted: Cell::new(false),
@@ -114,6 +126,7 @@ impl Context {
     /// A zero may be a number whose exponent is too long for a canonical text, which the fast
     /// parse reads as zero.
     pub(crate) fn float(&self, value: f64) {
+        self.floated.set(true);
         if value.abs() >= ROUNDED_FROM && value.fract() == 0.0 {
             self.rounded.set(true);
         }
@@ -128,15 +141,21 @@ impl Context {
     /// It reads a float of a vast negative exponent as zero, as it reads `0.0`, and an integer
     /// beyond 64 bits as a whole float, as it reads `1.5e30`: the record must hold such a
     /// number's digits too. A zero, common in data, is confirmed fast where no exponent follows a
-    /// digit.
+    /// digit. It reads an exponent of more than [`READ_EXPONENT_DIGITS`] significant digits as
+    /// its first ones, which a long mantissa can bring within a float's range: a float of a
+    /// record that long is confirmed where it holds no such exponent.
     pub(crate) fn confirm(&self, bytes: &[u8]) {
         let zeroed = self.zeroed.replace(false) && crate::json::may_hold_exponent(bytes);
         let rounded = self.rounded.replace(false);
+        let floated = self.floated.replace(false);
         if zeroed || rounded {
             let long = crate::json::long_numbers(bytes);
             if zeroed && long.exponent || rounded && long.integer {
                 self.reparse();
             }
+        }
+        if floated && bytes.len() >= MISREAD_RECORD_BYTES && misread_exponent(bytes) {
+            self.reparse();
         }
     }
 
@@ -506,4 +525,21 @@ impl<'de> DeserializeSeed<'de> for Item<'_> {
         }
         .deserialize(deserializer)
     }
+}
+
+/// Whether `bytes`, JSON text, may hold an exponent of more significant digits than the fast parse
+/// reads: digits after a digit, an `e` and an optional sign, which a string may hold too.
+fn misread_exponent(bytes: &[u8]) -> bool {
+    memchr::memchr2_iter(b'e', b'E', bytes).any(|at| {
+        if at == 0 || !bytes[at - 1].is_ascii_digit() {
+            return false;
+        }
+        let rest = &bytes[at + 1..];
+        let rest = rest
+            .strip_prefix(b"+")
+            .or_else(|| rest.strip_prefix(b"-"))
+            .unwrap_or(rest);
+        let digits = rest.iter().take_while(|byte| byte.is_ascii_digit());
+        digits.skip_while(|byte| **byte == b'0').count() > READ_EXPONENT_DIGITS
+    })
 }
