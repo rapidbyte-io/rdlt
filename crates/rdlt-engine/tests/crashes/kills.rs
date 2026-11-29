@@ -5,6 +5,7 @@
 //! Each connector leads a process group of its own, which the harness tells by its id as it
 //! spawns it; a run has left nothing behind once every group it told is empty.
 
+use std::cell::RefCell;
 use std::fs::File;
 use std::io::{BufRead as _, BufReader};
 use std::path::{Path, PathBuf};
@@ -17,8 +18,8 @@ use nix::unistd::Pid;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
-use super::harness;
-use super::scenarios::{self, Scenario};
+use super::scenarios::{self, Landing, Scenario};
+use super::{Told, harness, prepare};
 
 /// How long a killed run's connectors may take to end.
 const ENDING: Duration = Duration::from_secs(10);
@@ -50,6 +51,8 @@ fn draw(state: &mut u64) -> u64 {
 struct Watched {
     child: Child,
     lines: mpsc::Receiver<String>,
+    /// The lines waiting for the run to get somewhere took, kept for what it told in all.
+    heard: RefCell<Vec<String>>,
     stderr: PathBuf,
     connectors: Arc<Mutex<Vec<u32>>>,
 }
@@ -84,6 +87,7 @@ impl Watched {
         Self {
             child,
             lines,
+            heard: RefCell::default(),
             stderr,
             connectors,
         }
@@ -105,7 +109,10 @@ impl Watched {
         let mut seen = 0;
         while seen < count {
             match self.lines.recv_timeout(ENDING * 6) {
-                Ok(line) => seen += u64::from(progress(&line)),
+                Ok(line) => {
+                    seen += u64::from(progress(&line));
+                    self.heard.borrow_mut().push(line);
+                }
                 Err(mpsc::RecvTimeoutError::Disconnected) => return Reached::Ended(seen),
                 Err(mpsc::RecvTimeoutError::Timeout) => return Reached::Stalled,
             }
@@ -116,7 +123,9 @@ impl Watched {
     /// Waits for the run to end: its exit and every line it told.
     fn ended(mut self) -> (ExitStatus, Vec<String>) {
         let status = self.child.wait().expect("the harness ends");
-        (status, self.lines.iter().collect())
+        let mut lines = self.heard.take();
+        lines.extend(self.lines.iter());
+        (status, lines)
     }
 
     /// Waits for the run to end: its exit, every line it told, and what it wrote to its errors.
@@ -272,10 +281,11 @@ fn engine_killed(scenario: &Scenario, draws: u32) {
 }
 
 /// Kills the harness running `scenario` where it waits after its `point`th read or commit,
-/// `delay` after it began to, then runs it again; or, where the run ends before it gets there
-/// having loaded every row once, the reads and commits it told.
+/// `delay` after it began to, checks what the killed run left, then runs it again; or, where the
+/// run ends before it gets there having loaded every row once, the reads and commits it told.
 fn killed_at(scenario: &Scenario, point: u64, delay: Duration, context: &str) -> Result<(), u64> {
     let dir = tempfile::tempdir().expect("a temporary directory");
+    prepare(scenario, dir.path());
     let config = scenario.write_spawned(dir.path(), &json!({ "pause": point }));
     let mut run = Watched::spawn(&config);
     match run.reached(point) {
@@ -301,11 +311,13 @@ fn killed_at(scenario: &Scenario, point: u64, delay: Duration, context: &str) ->
     assert!(ended.is_none(), "{context}: the run ended before its kill");
     run.child.kill().expect("the harness is killed");
     let connectors = run.connectors();
-    run.ended();
+    let (_, lines) = run.ended();
     assert!(
         !orphans(&connectors),
         "{context}: a connector outlived the killed run"
     );
+    let told = Told::of(&lines);
+    scenario.crashed(dir.path(), &told, Landing::ToldOrOneMore, context);
     let config = scenario.write_spawned(dir.path(), &json!({}));
     recovered(&config, context);
     scenario.verify(dir.path(), context);

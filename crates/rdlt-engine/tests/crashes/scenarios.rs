@@ -11,16 +11,31 @@ use rdlt_connector_reference::changes::{ChangedStream, Row, Version, expected, h
 use rdlt_connector_reference::{files, sqlite};
 use serde_json::{Value, json};
 
+use super::Told;
+
 /// A pipeline the sweep crashes: its harness configuration in a directory, the check of what the
-/// directory's destination holds, and, for a source that keeps what it was told, of what that
-/// is.
+/// directory's destination holds once it ran, and of what a crashed run left there, and, for a
+/// source that keeps what it was told, of what that is.
 pub(crate) struct Scenario {
     pub(crate) name: &'static str,
     /// Whether its stream completes: a full read, publishing what it read at its last commit.
     pub(crate) completes: bool,
     config: fn(&Path) -> Value,
+    /// The configuration of a run loading the destination before the runs crashed, where one does.
+    first: Option<fn(&Path) -> Value>,
     verify: fn(&Path, &str),
-    told: Option<fn(&Path, Telling, &str)>,
+    crashed: Option<fn(&Path, &Told, Landing, &str)>,
+    told: Option<fn(&Path, &Told, Telling, &str)>,
+}
+
+/// Which commits of a crashed run landed, of those it told.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Landing {
+    /// Those it told and no other: it aborted at a point, in the process that tells them.
+    Told,
+    /// Those it told, and perhaps a commit more: it was killed while its destination, a process of
+    /// its own, landed a commit whose answer the run never heard.
+    ToldOrOneMore,
 }
 
 /// Where a crash fell beside the telling of the last commit that landed to its source.
@@ -67,16 +82,35 @@ impl Scenario {
         path
     }
 
+    /// Writes the configuration of the run loading the destination before the runs crashed into
+    /// `dir`, where one does; its path.
+    pub(crate) fn write_first(&self, dir: &Path) -> Option<PathBuf> {
+        let first = self.first?;
+        let path = dir.join("first.json");
+        let config = serde_json::to_vec(&first(dir)).expect("configurations serialize");
+        std::fs::write(&path, config).expect("the configuration is written");
+        Some(path)
+    }
+
     /// Checks what `dir`'s destination holds.
     pub(crate) fn verify(&self, dir: &Path, case: &str) {
         (self.verify)(dir, &format!("{}: {case}", self.name));
     }
 
-    /// Checks what `dir`'s source was told of what its destination holds, after a crash
-    /// `telling` it of the last commit that landed, where the source keeps it.
-    pub(crate) fn told(&self, dir: &Path, telling: Telling, case: &str) {
-        if let Some(told) = self.told {
-            told(dir, telling, &format!("{}: {case}", self.name));
+    /// Checks what a run that crashed having `told` its commits left in `dir`'s destination, of
+    /// which those `landing` says landed: what they publish and nothing else.
+    pub(crate) fn crashed(&self, dir: &Path, told: &Told, landing: Landing, case: &str) {
+        if let Some(crashed) = self.crashed {
+            crashed(dir, told, landing, &format!("{}: {case}", self.name));
+        }
+    }
+
+    /// Checks what `dir`'s source was told of what its destination holds, after a crash whose run
+    /// had `told` its commits, and fell before or after `telling` the source of the last that
+    /// landed, where the source keeps it.
+    pub(crate) fn told(&self, dir: &Path, (told, telling): (&Told, Telling), case: &str) {
+        if let Some(check) = self.told {
+            check(dir, told, telling, &format!("{}: {case}", self.name));
         }
     }
 }
@@ -118,6 +152,8 @@ pub(crate) fn replayable_log() -> Scenario {
 pub(crate) fn log_ending_done() -> Scenario {
     Scenario {
         completes: false,
+        first: None,
+        crashed: Some(crashed_log),
         told: Some(told_of_log),
         name: "a log whose partition ends done",
         config: |dir| {
@@ -152,6 +188,8 @@ pub(crate) fn log_ending_done() -> Scenario {
 fn log_of<const MESSAGES: i64, const REPLAYABLE: bool>(name: &'static str) -> Scenario {
     Scenario {
         completes: false,
+        first: None,
+        crashed: Some(crashed_log),
         told: Some(told_of_log),
         name,
         config: |dir| {
@@ -250,6 +288,8 @@ fn forgetting_orders<const KEYS: u64, const CHANGES: u64>() -> ChangedStream {
 fn forgetting_changes_of<const KEYS: u64, const CHANGES: u64>(name: &'static str) -> Scenario {
     Scenario {
         completes: false,
+        first: None,
+        crashed: None,
         told: None,
         name,
         config: |dir| {
@@ -284,36 +324,78 @@ fn forgetting_changes_of<const KEYS: u64, const CHANGES: u64>(name: &'static str
     }
 }
 
-/// A full read of two thousand generated rows replacing a SQLite table, in commits enough for a
-/// third.
+/// Rows of the generation a replaced table holds before the runs crashed.
+const EARLIER: u64 = 40;
+/// Rows of the generation the runs crashed replace it with.
+const LATER: u64 = 2000;
+
+/// A full read of two thousand generated rows replacing a SQLite table that a run before loaded
+/// with forty, in commits enough for a third.
 pub(crate) fn replaced() -> Scenario {
     Scenario {
         completes: true,
+        first: Some(|dir| generated_into(dir, 3, EARLIER)),
+        crashed: Some(crashed_replaced),
         told: None,
         name: "a full read replaced",
-        config: |dir| {
-            let source = json!({ "kind": "generator", "config": {
-                "seed": 2, "streams": [{ "name": "orders", "rows": 2000, "partitions": 2,
-                                          "batch_rows": 8 }],
-            }});
-            let stream = json!({ "name": "orders", "read": "full", "write": "replace" });
-            harness(&stream, &source, &sqlite_at(dir))
-        },
+        config: |dir| generated_into(dir, 2, LATER),
         verify: |dir, case| {
-            let batches = sqlite::published(dir.join("out.db"), "orders").expect("the table reads");
-            let mut ids: Vec<Option<i64>> =
-                batches.iter().flat_map(|batch| ints(batch, "id")).collect();
-            ids.sort_unstable();
-            let every: Vec<Option<i64>> = (0..2000).map(Some).collect();
-            assert_eq!(ids, every, "{case}");
+            assert_eq!(replaced_ids(dir), ids(LATER), "{case}");
         },
     }
+}
+
+/// The harness configuration of a full read of `rows` rows the generator draws from `seed`,
+/// replacing a SQLite table in `dir`.
+fn generated_into(dir: &Path, seed: u64, rows: u64) -> Value {
+    let source = json!({ "kind": "generator", "config": {
+        "seed": seed, "streams": [{ "name": "orders", "rows": rows, "partitions": 2,
+                                    "batch_rows": 8 }],
+    }});
+    let stream = json!({ "name": "orders", "read": "full", "write": "replace" });
+    harness(&stream, &source, &sqlite_at(dir))
+}
+
+/// The ids the replaced table in `dir` holds, in order.
+fn replaced_ids(dir: &Path) -> Vec<Option<i64>> {
+    let batches = sqlite::published(dir.join("out.db"), "orders").expect("the table reads");
+    let mut ids: Vec<Option<i64>> = batches.iter().flat_map(|batch| ints(batch, "id")).collect();
+    ids.sort_unstable();
+    ids
+}
+
+/// The ids of a generation of `rows` rows.
+fn ids(rows: u64) -> Vec<Option<i64>> {
+    (0..i64::try_from(rows).expect("a count fits"))
+        .map(Some)
+        .collect()
+}
+
+/// Checks that the replaced table in `dir` holds one generation whole, after a run crashed having
+/// `told` its commits, of which those `landing` says landed: the earlier one until the run told
+/// the commit that swaps the later one in, and the later one from then; either where a commit
+/// may have landed untold.
+fn crashed_replaced(dir: &Path, told: &Told, landing: Landing, case: &str) {
+    let held = replaced_ids(dir);
+    let (earlier, later) = (ids(EARLIER), ids(LATER));
+    let whole = if told.swapped {
+        held == later
+    } else {
+        held == earlier || (landing == Landing::ToldOrOneMore && held == later)
+    };
+    assert!(
+        whole,
+        "{case}: told {told:?}, the table holds {} rows, not a generation whole",
+        held.len()
+    );
 }
 
 /// A timed change stream of whole rows kept as history in SQLite.
 pub(crate) fn kept_history() -> Scenario {
     Scenario {
         completes: false,
+        first: None,
+        crashed: None,
         told: None,
         name: "a history",
         config: |dir| {
@@ -357,6 +439,45 @@ pub(crate) fn kept_history() -> Scenario {
     }
 }
 
+/// Messages: the most one commit of a log takes, which a killed run may land without telling it:
+/// fifteen, one short of the sixteen a commit falls due at, and a batch of eight from each of the
+/// log's two partitions.
+const UNTOLD: u64 = 31;
+
+/// Checks that the log's table in `dir` holds what a run that crashed having `told` its commits
+/// published, of which those `landing` says landed: each partition's messages from its first, once
+/// each, as many as the commits published, and where a commit may have landed untold, at most a
+/// commit's more.
+fn crashed_log(dir: &Path, told: &Told, landing: Landing, case: &str) {
+    let batches = sqlite::published(dir.join("out.db"), "events").expect("the table reads");
+    let mut messages: BTreeMap<String, Vec<i64>> = BTreeMap::new();
+    for batch in &batches {
+        let (partitions, offsets) = (text(batch, "partition"), ints(batch, "offset"));
+        for (partition, offset) in partitions.into_iter().zip(offsets) {
+            let (partition, offset) = (partition.expect("a partition"), offset.expect("an offset"));
+            messages.entry(partition).or_default().push(offset);
+        }
+    }
+    let mut held = 0;
+    for (partition, offsets) in &mut messages {
+        offsets.sort_unstable();
+        let from_first: Vec<i64> = (0..).take(offsets.len()).collect();
+        assert_eq!(
+            *offsets, from_first,
+            "{case}: partition {partition}, told {told:?}"
+        );
+        held += u64::try_from(offsets.len()).expect("a count");
+    }
+    let published = match landing {
+        Landing::Told => held == told.rows,
+        Landing::ToldOrOneMore => (told.rows..=told.rows + UNTOLD).contains(&held),
+    };
+    assert!(
+        published,
+        "{case}: the table holds {held} messages, told {told:?}"
+    );
+}
+
 /// Each partition of the log in `dir` by where its table holds it to: the offset after its last
 /// row there.
 fn held_of_log(dir: &Path) -> BTreeMap<String, i64> {
@@ -390,8 +511,14 @@ fn kept_of_log(dir: &Path) -> BTreeMap<String, i64> {
 ///
 /// The check takes each commit a run tells to carry rows and to end each partition it read on a
 /// checkpoint, so that what the source is told of a commit is where the table holds each
-/// partition to.
-fn told_of_log(dir: &Path, telling: Telling, case: &str) {
+/// partition to: a commit the run `told` with no rows fails it at once, and one that records a
+/// partition done past its last checkpoint, as no swept hit of these logs does, fails it as a
+/// source not told what landed.
+fn told_of_log(dir: &Path, told: &Told, telling: Telling, case: &str) {
+    assert_eq!(
+        told.empty, 0,
+        "{case}: told {told:?}: a commit with no rows, which the check takes none to be"
+    );
     let (held, kept) = (held_of_log(dir), kept_of_log(dir));
     let within = kept
         .iter()

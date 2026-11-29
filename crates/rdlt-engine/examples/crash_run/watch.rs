@@ -151,10 +151,18 @@ impl Watch {
         true
     }
 
-    /// After a commit landed: tells its number.
-    async fn committed(&self) {
+    /// After the commit `meta` landed with `receipt`: tells its number, the rows it published,
+    /// and whether it swapped a replace's generation in.
+    async fn committed(&self, meta: &CommitMeta, receipt: &Receipt) {
         let commit = self.commits.fetch_add(1, Ordering::SeqCst) + 1;
-        self.tell(format!("commit {commit}")).await;
+        let swapped = if meta.finish_generations.is_empty() {
+            ""
+        } else {
+            " swapped"
+        };
+        let rows = receipt.rows;
+        self.tell(format!("commit {commit} rows {rows}{swapped}"))
+            .await;
     }
 }
 
@@ -269,7 +277,7 @@ impl DestinationSession for Session {
                 // connection says now.
                 return self.inner.commit(meta).await;
             }
-            self.watch.committed().await;
+            self.watch.committed(meta, &receipt).await;
             Ok(receipt)
         })
     }
