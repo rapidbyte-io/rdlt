@@ -3,6 +3,8 @@
 //! they did.
 
 use std::sync::atomic::Ordering;
+#[cfg(test)]
+use std::time::Duration;
 
 use super::{FaultPoint, World};
 use crate::rng::SplitMix64;
@@ -21,6 +23,9 @@ pub(super) struct Hangs {
     drawn: bool,
     /// The point a test has every call at hang.
     at: Option<FaultPoint>,
+    /// The point a test has every call at wait, and for how long, before it has its effect.
+    #[cfg(test)]
+    delayed: Option<(FaultPoint, Duration)>,
 }
 
 impl Hangs {
@@ -30,6 +35,8 @@ impl Hangs {
             rng: SplitMix64::new(seed),
             drawn: true,
             at: None,
+            #[cfg(test)]
+            delayed: None,
         }
     }
 
@@ -55,6 +62,13 @@ impl World {
     /// on it, as the engine does at its wait for every call but a read.
     pub(crate) async fn hang(&self, point: FaultPoint) {
         self.called().await;
+        #[cfg(test)]
+        {
+            let delayed = self.hangs.lock().delayed;
+            if let Some((_, delay)) = delayed.filter(|(at, _)| *at == point) {
+                tokio::time::sleep(delay).await;
+            }
+        }
         let faulty = self.faulty.load(Ordering::SeqCst);
         let hangs = self.hangs.lock().hangs(point, faulty);
         if hangs {
@@ -79,5 +93,12 @@ impl World {
     #[cfg(test)]
     pub(crate) fn hang_at(&self, point: FaultPoint) {
         self.hangs.lock().at = Some(point);
+    }
+
+    /// Has every call at `point` wait `delay` from now on before it has its effect, faults on or
+    /// off.
+    #[cfg(test)]
+    pub(crate) fn delay_at(&self, point: FaultPoint, delay: Duration) {
+        self.hangs.lock().delayed = Some((point, delay));
     }
 }

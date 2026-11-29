@@ -3,16 +3,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rdlt_connector::{
-    ConnectorErrorKind, OpenContext, Partition, PartitionId, PipelineId, ReadRequest, StreamName,
-    partition_channel,
+    CommitKey, CommitMeta, ConnectorErrorKind, OpenContext, Partition, PartitionId, PipelineId,
+    ReadRequest, SegmentSet, StreamName, partition_channel,
 };
 
 use super::networked::LEAST_PATIENCE;
 use super::{DRAIN, ENGINE, Networked, Peers, Serving, Side, options, patience, run_networked};
 use crate::canary::Canary;
+use crate::destination::landed;
 use crate::rng::SplitMix64;
 use crate::seed::Seed;
-use crate::world::World;
+use crate::world::{FaultPoint, World};
 
 #[test]
 fn connectors_on_the_simulated_network_are_placed_there_and_serve_the_engine() {
@@ -38,6 +39,65 @@ fn connectors_on_the_simulated_network_are_placed_there_and_serve_the_engine() {
     );
     source.expect("the source serves its check");
     destination.expect("the destination serves its check");
+}
+
+#[test]
+fn a_networked_destination_that_crashes_as_its_commit_waits_ends_the_commit_with_it() {
+    let (answered, landed) = run_networked(
+        Seed::new(1),
+        Serving::Rows,
+        Peers::HONEST,
+        |_env, net| async move {
+            let mut rng = SplitMix64::new(7);
+            let name = "network-crashed-committing";
+            let registered = World::register(name, &mut rng);
+            let world = Arc::clone(registered.world());
+            let config = Canary::of(name).config();
+            let placing = Networked::new(
+                Arc::clone(&net),
+                &options(&mut rng, rdlt_wire::Limits::default()),
+                &Canary::of(name),
+            );
+            let destination = placing.destination(&config, false).await;
+            let pipeline = PipelineId::parse("crashed").unwrap();
+            let context = OpenContext {
+                pipeline: pipeline.clone(),
+            };
+            let mut opened = destination.open(&context).await.expect("it opens");
+            let meta = CommitMeta {
+                key: CommitKey {
+                    epoch: opened.epoch,
+                    seq: 1,
+                },
+                after: opened.landed.as_ref().map(|landed| landed.key),
+                segments: SegmentSet::new(),
+                abandoned: SegmentSet::new(),
+                state_delta: Vec::new(),
+                finish_generations: Vec::new(),
+                child_tables: Vec::new(),
+                drop_tables: Vec::new(),
+            };
+            // The commit waits a second before it lands; its connector crashes a tenth in.
+            world.delay_at(FaultPoint::CommitBefore, Duration::from_secs(1));
+            let crash = async {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                net.connectors.crash(Side::Destination);
+            };
+            let (answered, ()) = tokio::join!(opened.session.commit(&meta), crash);
+            // Long past when the commit would have landed.
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            let landed = landed(&world, &pipeline);
+            drop((opened, destination));
+            drop(registered);
+            (answered, landed)
+        },
+    );
+    let error = answered.expect_err("a crashed connector answers no commit");
+    assert_eq!(error.kind(), ConnectorErrorKind::Transient, "{error}");
+    assert_eq!(
+        landed, None,
+        "a commit under way landed after its connector crashed"
+    );
 }
 
 #[test]

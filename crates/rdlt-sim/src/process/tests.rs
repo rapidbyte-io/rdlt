@@ -1,12 +1,16 @@
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
+
+use rdlt_connector::{CommitKey, CommitMeta, OpenContext, PipelineId, SegmentSet};
 
 use super::{Installed, Spawning};
 use crate::canary::Canary;
+use crate::destination::landed;
 use crate::network::{Serving, options};
 use crate::rng::SplitMix64;
 use crate::seed::{Seed, run};
-use crate::world::World;
+use crate::world::{FaultPoint, World};
 
 /// A check of `source` until one is answered with something other than a transient failure, at
 /// most a hundred, 20 ms apart: the first may still meet a process that ended.
@@ -51,6 +55,99 @@ fn a_played_source_serves_and_is_played_again_once_it_is_killed() {
         .expect("bounded")
         .expect("the source played again serves it");
     assert_eq!(played, 2);
+}
+
+#[test]
+fn a_played_socket_carries_a_call_and_its_answer_after_a_while() {
+    let took = run(Seed::new(8), |_env| async move {
+        let mut rng = SplitMix64::new(19);
+        let name = "played-carrying";
+        let registered = World::register(name, &mut rng);
+        let canary = Canary::of(name);
+        let options = options(&mut rng, rdlt_wire::Limits::default());
+        let spawning = Spawning::new(Seed::new(8), &options, &canary, Serving::Rows);
+        let source = spawning.source(&canary.config()).await;
+        let bound = Duration::from_secs(60);
+        let mut took = Vec::new();
+        for _ in 0..8 {
+            let began = tokio::time::Instant::now();
+            tokio::time::timeout(bound, source.check())
+                .await
+                .expect("bounded")
+                .expect("the played source serves its check");
+            took.push(began.elapsed());
+        }
+        drop(source);
+        drop(registered);
+        took
+    });
+    // Each call and its answer cross the socket after a while, which is none now and then.
+    assert!(
+        took.iter().any(|took| !took.is_zero()),
+        "every check took no time: {took:?}"
+    );
+}
+
+#[test]
+fn a_played_destination_killed_as_its_commit_waits_ends_the_commit_with_it() {
+    let (answered, landed) = run(Seed::new(7), |_env| async move {
+        let mut rng = SplitMix64::new(17);
+        let name = "played-killed-committing";
+        let registered = World::register(name, &mut rng);
+        let world = Arc::clone(registered.world());
+        let canary = Canary::of(name);
+        let options = options(&mut rng, rdlt_wire::Limits::default());
+        let spawning = Spawning::new(Seed::new(7), &options, &canary, Serving::Rows);
+        let destination = spawning.destination(&canary.config()).await;
+        let pipeline = PipelineId::parse("killed").unwrap();
+        let context = OpenContext {
+            pipeline: pipeline.clone(),
+        };
+        let bound = Duration::from_secs(60);
+        let mut opened = tokio::time::timeout(bound, destination.open(&context))
+            .await
+            .expect("bounded")
+            .expect("the played destination opens");
+        let meta = CommitMeta {
+            key: CommitKey {
+                epoch: opened.epoch,
+                seq: 1,
+            },
+            after: opened.landed.as_ref().map(|landed| landed.key),
+            segments: SegmentSet::new(),
+            abandoned: SegmentSet::new(),
+            state_delta: Vec::new(),
+            finish_generations: Vec::new(),
+            child_tables: Vec::new(),
+            drop_tables: Vec::new(),
+        };
+        // The commit waits a second before it lands; its process is killed a tenth in.
+        world.delay_at(FaultPoint::CommitBefore, Duration::from_secs(1));
+        let kill = async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            spawning.sides[1].kills.kill();
+        };
+        let committing = tokio::time::timeout(bound, opened.session.commit(&meta));
+        let (answered, ()) = tokio::join!(committing, kill);
+        // Long past when the commit would have landed.
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let landed = landed(&world, &pipeline);
+        drop((opened, destination));
+        drop(registered);
+        (answered, landed)
+    });
+    let error = answered
+        .expect("bounded")
+        .expect_err("a killed process answers no commit");
+    assert_eq!(
+        error.kind(),
+        rdlt_connector::ConnectorErrorKind::Transient,
+        "{error}"
+    );
+    assert_eq!(
+        landed, None,
+        "a commit under way landed after its process was killed"
+    );
 }
 
 #[test]

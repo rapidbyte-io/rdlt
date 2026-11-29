@@ -109,7 +109,12 @@ over a network ADR 0019's.
 - **The simulation plays a connector's process.** `rdlt-host`'s `sim` feature gives `Local` a
   launch whose process is a script in the host's own process. The host checks, drains, witnesses,
   stops and kills it as it does a spawned one, and only `rdlt-sim` enables the feature. One seed
-  in four of those the network leaves, in either oracle, places its connectors so (ADR 0052).
+  in four of those the network leaves, in either oracle, places its connectors so (ADR 0052). Its
+  socket carries each write after a while below four milliseconds, drawn apart for each process
+  and each way, as a socket between processes takes, so a kill, a stall or a crash of the engine
+  finds messages in flight; the writes after it go on their way meanwhile, so the latency slows
+  none of them, as a socket's does not. A kill ends the process at once: each call it was answering ends with
+  its connection, a commit under way among them, which then never lands.
 - **The placement matrix** runs the engine's destination-facing scenarios in two legs.
   - In process, against every reference destination, on the paused clock.
   - Spawned, against the SQLite and files destinations, on the real clock (the `placement`
