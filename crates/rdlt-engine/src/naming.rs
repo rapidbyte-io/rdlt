@@ -11,6 +11,7 @@
 //! its stream starts to merge, normalize or keep history. A source column asking for a metadata
 //! column's name is refused.
 
+pub(crate) mod levels;
 pub(crate) mod recorded;
 #[cfg(test)]
 mod tests;
@@ -203,10 +204,13 @@ impl Naming {
     /// A free identifier for the table at `path`, never one of `taken`, and one the rules admit
     /// as a table's (see [`Naming::admits_table`]).
     ///
-    /// A name that starts with a prefix the destination reserves for its own tables is prefixed
-    /// with `_` until it no longer does, and a name with its hash appended is held to the
-    /// prefixes as well: one that falls under a prefix is passed over, then the name escaped once
-    /// more, so the result is the same for the same name and rules.
+    /// A child table's name joins the keys each of its levels names (see [`levels`]) as a
+    /// column's name joins its path's: an array `b` under a flattened object `a` of a stream `s`
+    /// asks for `s__a__b`, the name a column at `a.b` would take. A name that starts with a
+    /// prefix the destination reserves for its own tables is prefixed with `_` until it no longer
+    /// does, and a name with its hash appended is held to the prefixes as well: one that falls
+    /// under a prefix is passed over, then the name escaped once more, so the result is the same
+    /// for the same name and rules.
     pub(crate) fn table(
         &self,
         path: &TablePath,
@@ -217,9 +221,15 @@ impl Naming {
         for segment in &segments {
             push_segment(&mut bytes, segment);
         }
+        let (root, below) = segments
+            .split_first()
+            .expect("a table path holds a segment at least");
+        let mut keys = vec![(*root).to_owned()];
+        keys.extend(below.iter().flat_map(|level| levels::keys(level)));
+        let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
         // A prefix traps one count of leading `_`, or every count from one on: a free count, where
         // there is one, is at most the number of prefixes, which is bounded.
-        let cleaned = self.clean(&join(&segments));
+        let cleaned = self.clean(&join(&keys));
         let prefixes = &self.rules.prefixes;
         for escapes in 0..=prefixes.len() {
             // The candidate starts with a prefix whose first bytes, as many as there are

@@ -41,8 +41,8 @@ pub(crate) fn tables_of(
 
 /// The tables of `pieces`' parts, each piece's received where its stamp says, as the reference
 /// writes them, each row known by following its lineage: its parent's id to the row it names, in
-/// a table its own extends, and its root's id to the root row it comes from; a root's key is its
-/// id where `keyed`.
+/// the table one level above its own, so a table's rows have parents in one table alone, and its
+/// root's id to the root row it comes from; a root's key is its id where `keyed`.
 ///
 /// # Errors
 ///
@@ -71,8 +71,8 @@ pub(crate) fn walked(
                         };
                         let (parent_table, parent_at) = found(parents, "parent")?;
                         let (root_table, root_at) = found(roots, "root")?;
-                        let extends =
-                            table.len() > parent_table.len() && table.starts_with(parent_table);
+                        let extends = table.len() == parent_table.len() + 1
+                            && table.starts_with(parent_table);
                         let position = idx.as_primitive::<Int32Type>().value(row);
                         let at = step(parent_at, &table, position);
                         let rooted = at.starts_with(&format!("{root_at}/"));

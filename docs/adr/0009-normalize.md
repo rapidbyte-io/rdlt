@@ -56,7 +56,8 @@ carries its lineage: `_rdlt_id`, and in child tables `_rdlt_parent_id`, `_rdlt_r
     of another. It works on Arrow values, so a key's id does not depend on the batch, chunk or
     Arrow type that carried it; history versions' hashes encode their whole rows so (ADR 0035).
     A reference normalizer over JSON values, with its own encoding of keys, checks the tables,
-    and that every row's lineage names exactly one row, across pieces, segments and sessions.
+    and that every row's lineage names exactly one row, across pieces, segments and sessions, in
+    the table one level above its own.
   - A merge stream's batch lacking a key column, or holding a null or NaN key, is refused before
     it is identified (`merge_key_missing`, `merge_key_null`, `merge_key_nan`); a stream that does
     not merge loads such rows, as it does unnormalized. A merge key stored as JSON on a
@@ -82,12 +83,20 @@ carries its lineage: `_rdlt_id`, and in child tables `_rdlt_parent_id`, `_rdlt_r
   stores both. The column set is the same in every write mode: a stream's own table carries
   `_rdlt_id`; child tables carry all four. They are nullable: a stream that starts to normalize
   keeps its table, to which planning adds the lineage columns, and its earlier rows have none.
-- **Child tables.** A child table's path is its parent table's path and the array's path within
-  the parent row, and its name comes from the naming rules for that path, so `a__b` as a key and
-  `a.b` as nesting never alias. Tables that state records keep their names. A child table is
-  added the first time its rows arrive, creating it through the session, even when its rows hold
-  nothing but their lineage (an array of arrays); writers open a table writer for it on its first write
-  rather than at the attempt's start.
+- **Child tables.** A child table's path is its parent table's path and one segment more: the
+  array's column path within the parent row, its keys joined by `.`, each `.` and `\` within a
+  key escaped by `\`. A level of tables is a segment, so an array under a flattened object `a`
+  (`[s, "a.b"]`) and one in an array of objects `a` (`[s, "a", "b"]`) are two tables of two
+  parents, as `a__b` as a key and `a.b` as nesting are. A table is named after a level whose
+  keys each hold 1 to 256 bytes without a control character, and a table path's segment holds
+  up to 32,831 bytes, as many as 64 such keys, a value's depth, all escaped: an array no table
+  can be named after is so for one of its keys, never for its level's length. A child table's
+  name comes from the naming rules for the keys its levels name, joined as a column's: an array
+  under a flattened `a` asks for `s__a__b`, beside the object's `a__x` columns, and of two paths
+  asking for one name, the later takes a hash. Tables that state records keep their names. A
+  child table is added the first time its rows arrive, creating it through the session, even
+  when its rows hold nothing but their lineage (an array of arrays); writers open a table writer
+  for it on its first write rather than at the attempt's start.
 - **Schema policy per child table.** Child tables follow the stream's settings, not those of the
   stream's own table's columns, whose names they may share. A new array below a stream's table
   that state records is a schema change the stream's policy decides: `freeze` refuses it with
@@ -113,4 +122,5 @@ and root. Normalizing costs more than shredding alone, a merge stream's roots th
 too, and lowering builds every other row's id from its position;
 [docs/perf/shred.md](../perf/shred.md) and [docs/perf/normalized.md](../perf/normalized.md)
 record the figures. The simulation's oracle checks the child tables of normalized streams,
-through crashes and concurrent runs, against the rows their parents hold.
+through crashes and concurrent runs, against the rows their parents hold, each parent in the
+table one level up.

@@ -16,6 +16,7 @@ use rdlt_connector::{ColumnPath, Field, LogicalType, SchemaError, TableSchema, T
 use super::placement::{Container, Placement, placement};
 use super::{Shape, VALUE};
 use crate::named::{Offsets, Rows, Views};
+use crate::naming::levels;
 use crate::table::rounds_at;
 
 /// The columns of 64-bit integers holding a value a float would round, by the path of their
@@ -120,7 +121,8 @@ impl Walk<'_> {
                 Ok(())
             }
             Placement::Items => {
-                let table = [self.table, path.as_slice()].concat();
+                let level = levels::segment(&path);
+                let table: Vec<Arc<str>> = self.table.iter().cloned().chain([level]).collect();
                 self.at(&table).items(array, rows, depth + 1)
             }
             Placement::Column => self.column(path, field, array, rows),
@@ -238,7 +240,7 @@ impl Walk<'_> {
                     .table
                     .iter()
                     .cloned()
-                    .chain([Arc::from(VALUE)])
+                    .chain([levels::segment(&[VALUE])])
                     .collect();
                 self.at(&grandchild).items(values, rows, depth + 1)
             }

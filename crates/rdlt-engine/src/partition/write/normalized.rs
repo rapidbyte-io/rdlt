@@ -12,6 +12,7 @@ use std::sync::Arc;
 use arrow_schema::ArrowError;
 use parking_lot::Mutex;
 use rdlt_connector::Permit;
+use rdlt_connector::limits::MAX_TABLE_PATH_KEY_BYTES;
 
 use self::split::{kept, made, split_kept};
 use self::staged::{Keys, Staged};
@@ -459,7 +460,7 @@ fn unnamable(job: &PartitionJob, path: &[Arc<str>]) -> Error {
     let array = rdlt_connector::text::shown(path.join("."), PATH_SHOWN);
     Error::schema(format!(
         "stream {}: array {array}: no table can be named after its path: a key of it is empty, \
-         longer than a table path's segment may be, or holds a control character",
+         longer than {MAX_TABLE_PATH_KEY_BYTES} bytes, or holds a control character",
         job.stream
     ))
     .with_code(codes::TABLE_PATH_INVALID)

@@ -177,6 +177,26 @@ fn table_names_follow_the_same_rules() {
 }
 
 #[test]
+fn a_child_tables_name_joins_the_keys_its_levels_name_and_a_clash_takes_the_hash() {
+    let naming = lower();
+    let name = |segments: &[&str], taken: &BTreeSet<String>| {
+        naming
+            .table(&TablePath::new(segments).unwrap(), taken)
+            .unwrap()
+    };
+    // A level's escaped dot is within a key, its other dots part keys.
+    assert_eq!(name(&["s", "a\\.b"], &BTreeSet::new()), "s__a_b");
+    let flattened = name(&["s", "a.b"], &BTreeSet::new());
+    assert_eq!(flattened, "s__a__b");
+    // An array `b` in an array of objects `a` asks for that name too, and takes the hash once
+    // the array under the flattened `a` holds it.
+    assert_eq!(name(&["s", "a", "b"], &BTreeSet::new()), flattened);
+    let nested = name(&["s", "a", "b"], &BTreeSet::from([flattened.clone()]));
+    assert!(hashed(&nested, &flattened), "{nested}");
+    assert_ne!(nested, flattened);
+}
+
+#[test]
 fn table_identifiers_never_start_with_a_reserved_prefix() {
     let mut reserving = rules(IdentifierCase::Lower, IdentifierChars::AsciiWord, 63);
     reserving.reserved_table_prefixes = BTreeSet::from(["sqlite_".to_owned(), "_rdlt_".to_owned()]);

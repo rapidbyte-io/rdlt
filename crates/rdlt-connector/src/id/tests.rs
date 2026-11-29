@@ -145,6 +145,17 @@ fn table_paths_need_at_least_one_valid_segment() {
 }
 
 #[test]
+fn a_table_path_segment_holds_its_deepest_keys_of_the_most_bytes_each_escaped_and_joined() {
+    let keys = usize::try_from(rdlt_wire::limits::NESTING_DEPTH).unwrap();
+    let key = "\\.".repeat(crate::limits::MAX_TABLE_PATH_KEY_BYTES);
+    let longest = vec![key; keys].join(".");
+    assert_eq!(longest.len(), crate::limits::MAX_TABLE_PATH_SEGMENT_BYTES);
+    assert!(TablePath::new(["orders", longest.as_str()]).is_ok());
+    let longer = format!("{longest}k");
+    assert!(TablePath::new(["orders", longer.as_str()]).is_err());
+}
+
+#[test]
 fn counters_advance_by_one_and_never_past_their_largest() {
     assert_eq!(Epoch(u64::MAX).next(), None);
     assert_eq!(Epoch(4).next(), Some(Epoch(5)));

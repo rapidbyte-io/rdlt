@@ -178,7 +178,7 @@ impl<'a> Pending<'a> {
         } in self.arrays
         {
             let mut child_table = table.to_vec();
-            child_table.extend(path);
+            child_table.push(level(&path));
             for (position, value) in items.iter().enumerate() {
                 let mut row = Pending::default();
                 let item_depth = depth + 1;
@@ -203,6 +203,16 @@ impl<'a> Pending<'a> {
             }
         }
     }
+}
+
+/// The segment of a child table's level, whose rows are the items of the array at `path` in the
+/// row above: the path's keys joined by `.`, each `.` and `\` within a key escaped by `\`.
+fn level(path: &[String]) -> String {
+    let escaped: Vec<String> = path
+        .iter()
+        .map(|key| key.replace('\\', "\\\\").replace('.', "\\."))
+        .collect();
+    escaped.join(".")
 }
 
 /// The tag of a merge root's id.
