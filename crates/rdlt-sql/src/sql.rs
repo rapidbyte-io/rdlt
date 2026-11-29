@@ -27,6 +27,10 @@ use crate::{depth, shape, stack};
 
 /// A stateless SQL transform: a projection of the table `input`, optionally filtered, calling
 /// only the functions the list bounds.
+///
+/// What it makes of a row depends on that row alone. `AND` and `OR` evaluate both operands on
+/// every row, so neither guards the other from failing: a `CASE` does, its branches running only
+/// on the rows that reach them.
 pub struct Sql {
     statement: Statement,
     filters: bool,

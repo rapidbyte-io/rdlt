@@ -3,6 +3,7 @@
 
 mod checked;
 mod compact;
+mod connective;
 #[cfg(test)]
 mod tests;
 

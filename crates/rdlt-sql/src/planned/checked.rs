@@ -1,5 +1,6 @@
 //! A query's physical expressions made to fail where a value overflows its type, as a division by
-//! zero fails, where DataFusion plans them to wrap.
+//! zero fails, where DataFusion plans them to wrap, and to evaluate both operands of an `AND` or
+//! an `OR` on every row.
 
 use std::sync::Arc;
 
@@ -12,10 +13,12 @@ use datafusion_physical_expr::expressions::{
     self, BinaryExpr, CastExpr, InListExpr, Literal, NegativeExpr, TryCastExpr,
 };
 
-/// `expr`, over batches of `schema`, with each operator checked, each negation of an integer its
-/// checked subtraction from zero, each `IN` list's constants evaluated again once checked, and
-/// each `TRY_CAST` of a `Date64` to a finer timestamp made from the timestamp of its milliseconds,
-/// whose scaling is checked.
+use super::connective::Connective;
+
+/// `expr`, over batches of `schema`, with each operator checked, each `AND` and `OR` a
+/// [`Connective`], each negation of an integer its checked subtraction from zero, each `IN` list's
+/// constants evaluated again once checked, and each `TRY_CAST` of a `Date64` to a finer timestamp
+/// made from the timestamp of its milliseconds, whose scaling is checked.
 pub(super) fn checked(
     expr: Arc<dyn PhysicalExpr>,
     schema: &Schema,
@@ -49,12 +52,16 @@ pub(super) fn checked(
     Ok(rewritten.data)
 }
 
-/// `op` over `left` and `right`, failing where its value overflows its type.
+/// `op` over `left` and `right`: an `AND` or an `OR` evaluating both on every row, and any other
+/// operator failing where its value overflows its type.
 fn operated(
     left: Arc<dyn PhysicalExpr>,
     op: Operator,
     right: Arc<dyn PhysicalExpr>,
 ) -> Arc<dyn PhysicalExpr> {
+    if matches!(op, Operator::And | Operator::Or) {
+        return Arc::new(Connective::new(left, op, right));
+    }
     Arc::new(BinaryExpr::new(left, op, right).with_fail_on_overflow(true))
 }
 

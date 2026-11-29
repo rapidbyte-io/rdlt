@@ -1022,3 +1022,56 @@ fn an_accepted_plan_shows_only_a_projection_of_input_and_listed_functions() {
     );
     assert_eq!(facts.functions, ["lower"]);
 }
+
+#[test]
+fn a_batch_fails_an_and_or_an_or_exactly_where_one_of_its_rows_fails_alone() {
+    // Each operand is evaluated on every row, so a division by zero behind the other fails its
+    // row's batch however the batch is cut, the way it fails any batch holding the row.
+    let ints = |values: Vec<i64>| Arc::new(Int64Array::from(values)) as ArrayRef;
+    let batch = RecordBatch::try_from_iter([
+        ("qty", ints(vec![0, 1, 2, 3, 4, 5, 6, 7, 8, 9])),
+        ("total", ints(vec![10; 10])),
+    ])
+    .unwrap();
+    for query in [
+        "SELECT qty FROM input WHERE qty <> 0 AND total / qty > 1",
+        "SELECT qty FROM input WHERE qty = 0 OR total / qty > 1",
+        "SELECT qty <> 0 AND total / qty > 1 AS big FROM input",
+        "SELECT qty = 0 OR total / qty > 1 AS big FROM input",
+    ] {
+        let sql = Sql::parse(query).unwrap();
+        let ran = |batch: &RecordBatch| {
+            sql.keep(batch)
+                .and_then(|_| sql.apply(batch.clone()))
+                .is_ok()
+        };
+        let alone: Vec<bool> = (0..batch.num_rows())
+            .map(|row| ran(&batch.slice(row, 1)))
+            .collect();
+        let mut expected = vec![true; batch.num_rows()];
+        expected[0] = false;
+        assert_eq!(alone, expected, "{query}");
+        assert!(!ran(&batch), "{query}");
+        assert!(!ran(&batch.slice(0, 2)), "{query}");
+        assert!(ran(&batch.slice(1, 9)), "{query}");
+    }
+}
+
+#[test]
+fn an_and_or_an_or_of_a_literal_a_null_or_a_scalar_combines_as_three_valued_logic_does() {
+    let truths = || Arc::new(BooleanArray::from(vec![Some(true), Some(false), None])) as ArrayRef;
+    let batch = RecordBatch::try_from_iter([("a", truths()), ("b", truths())]).unwrap();
+    let sql = Sql::parse(
+        "SELECT a AND NULL AS x, TRUE OR b AS y, a OR FALSE AS z, NULL AND FALSE AS w FROM input",
+    )
+    .unwrap();
+    let applied = sql.apply(batch).unwrap();
+    let column = |name: &str| -> Vec<Option<bool>> {
+        let column = applied.column_by_name(name).expect("an output column");
+        column.as_boolean().iter().collect()
+    };
+    assert_eq!(column("x"), [None, Some(false), None]);
+    assert_eq!(column("y"), [Some(true); 3]);
+    assert_eq!(column("z"), [Some(true), Some(false), None]);
+    assert_eq!(column("w"), [Some(false); 3]);
+}
