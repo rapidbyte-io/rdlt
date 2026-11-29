@@ -4,7 +4,7 @@
 #[cfg(test)]
 mod tests;
 
-use rdlt_engine::{Nested, OnUnsupported, SchemaPolicy, SchemaSettings};
+use rdlt_engine::{Nested, OnUnsupported, SchemaPolicy, SchemaSettings, WriteMode};
 
 use crate::rng::SplitMix64;
 
@@ -45,6 +45,20 @@ pub struct Relaxed {
     pub mended: Option<usize>,
     /// The phase in which the stream was reset with its tables.
     pub reset: Option<usize>,
+    /// When a stream read in full was written anew, and how.
+    pub rewritten: Option<Rewritten>,
+}
+
+/// When and how an operator wrote a stream read in full anew: a replace appended, or an append
+/// replaced.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rewritten {
+    /// The phase it was written anew in.
+    pub phase: usize,
+    /// How it is written from then on.
+    pub write: WriteMode,
+    /// The full reads of it that had completed in the phase before, written as it was.
+    pub before: usize,
 }
 
 impl Level {

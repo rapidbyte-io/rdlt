@@ -94,6 +94,13 @@ JSON exactness ADR 0026's.
     ends, the incremental read is refused `cursor_missing`. Where the stream's rows read again
     hold as the model has them, an operator then resets it with its tables, as the refusal says,
     and its next read loads every row from its beginning, once; otherwise the phase stops short.
+  - One stream in two that is read in full from a phase on, appended or replaced, is written the
+    other way in that phase, drawn apart, before the first of its runs that finds a full read an
+    earlier run began left part way with rows of it landed, or from the next phase on where none
+    does, as an operator changing its write mode would: a cycle begun in one way is then read again
+    in the other, which must start anew. Once the stream's pipeline succeeds again its table holds,
+    of its full reads in the order they completed, each written as the stream was before the switch
+    or since, the rows of the last it replaced and a copy of each it appended after.
   - Incremental reads of partitions that never end are polled, not followed, outside streaming
     worlds: each run reads the rows added since the last, each once.
   - JSON pushes are written as text, so any integer pushes exactly.

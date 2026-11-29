@@ -209,6 +209,12 @@ impl Simulation {
             .filter(|(_, scopes)| !scopes.is_empty())
             .collect();
         let (index, scopes) = pick(&mut rng, &resettable)?;
+        // A stream written anew is not reset: the model follows its full reads in the order they
+        // completed, which a reset with its tables would cut short. The pick is made first, over
+        // every stream, so no seed's draws move.
+        if self.relaxed[*index].rewritten.is_some() {
+            return None;
+        }
         let scope = pick(&mut rng, scopes)
             .copied()
             .unwrap_or(ResetScope::Tables);

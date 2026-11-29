@@ -63,11 +63,17 @@ pub enum Reach {
     /// A try of a commit answered transiently ended at the destination after a later commit
     /// landed, and was refused as stale.
     DelayedCopyRefused,
+    /// A stream appended from full reads was written as a replace while a full read its runs
+    /// began was left part way, with rows of it landed, and its phase was checked exactly.
+    AppendedThenReplaced,
+    /// A stream replaced from full reads was written as an append while a full read its runs
+    /// began was left part way, with rows of it landed, and its phase was checked exactly.
+    ReplacedThenAppended,
 }
 
 impl Reach {
     /// Every path, in the order a timing line names them.
-    const ALL: [Self; 24] = [
+    const ALL: [Self; 26] = [
         Self::ConnectorStopped,
         Self::LinkCut,
         Self::Crashed,
@@ -92,6 +98,8 @@ impl Reach {
         Self::OwedDropped,
         Self::InPlaceRetried,
         Self::DelayedCopyRefused,
+        Self::AppendedThenReplaced,
+        Self::ReplacedThenAppended,
     ];
 
     fn bit(self) -> u32 {

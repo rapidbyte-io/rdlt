@@ -1,6 +1,6 @@
 use rdlt_sim::{
     Features, Reach, Recorded, SWEPT, Seed, SimStream, SplitMix64, Weight, Workload,
-    check_exactly_once, for_each_seed, picked, seeds, unreached,
+    check_exactly_once, for_each_seed, picked, seeds, unreached, unrewritten,
 };
 
 /// Seeds on which the simulation once found a defect, each held to the path it found it on.
@@ -81,10 +81,17 @@ fn every_row_lands_exactly_once_through_faults_crashes_and_concurrent_runs() {
     );
     // A sweep as long as a pull request's shard, or longer, checks every way a stream may be read
     // and written.
-    let missed: Vec<String> = unreached(checked.iter().map(|run| run.reached))
+    let reached = || checked.iter().map(|run| run.reached);
+    let mut missed: Vec<String> = unreached(reached())
         .iter()
         .map(ToString::to_string)
         .collect();
+    let rewrites = unrewritten(reached());
+    missed.extend(
+        rewrites
+            .iter()
+            .map(|rewrite| format!("written anew: {rewrite:?}")),
+    );
     assert!(
         seeds < SWEPT || missed.is_empty(),
         "of {seeds} seeds, none checked a stream read and written as {missed:#?}"
@@ -197,6 +204,30 @@ fn a_seed_whose_stream_is_reset_as_cursor_missing_says_passes() {
         "seed {REMEDIED} no longer reaches {:?}: keep a seed that does",
         Reach::Remedied
     );
+}
+
+/// Seeds whose stream is written anew while a full read its runs began is left part way, each
+/// with the way it is written anew: appended, then replaced, and replaced, then appended.
+///
+/// Each was confirmed to fail with ADR 0004's rule undone that a full read resumes a read left
+/// part way only where it fills the same place; a seed kept in its stead must be confirmed so.
+const REWRITTEN: [(u64, Reach); 2] = [
+    (364, Reach::AppendedThenReplaced),
+    (2, Reach::ReplacedThenAppended),
+];
+
+/// Seeds whose stream is written anew part way pass, so neither way drops out of the simulation
+/// unseen.
+#[test]
+fn seeds_whose_stream_is_written_anew_part_way_pass() {
+    for (seed, path) in REWRITTEN {
+        let checked = check_exactly_once(Seed::new(seed));
+        assert!(
+            checked.reached.has(path),
+            "seed {seed} no longer reaches {path:?}: keep a seed that does, and that fails with \
+             the rule undone"
+        );
+    }
 }
 
 /// The seed of [`a_seed_whose_plain_runs_hold_a_long_tail_read_to_no_refusal_passes`].
