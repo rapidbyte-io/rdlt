@@ -244,6 +244,9 @@ async fn peers_that_never_handshake_do_not_keep_a_host_out() {
     let pki = Pki::new("ca");
     let (_connector, address) =
         listening(&pki, &pki.server("server", &["localhost"]), "127.0.0.1:0").await;
+    // A host that waited for an idle peer's handshake to time out would be placed only after this.
+    let patience = rdlt_connector::limits::ListenLimits::default().handshake;
+    let began = tokio::time::Instant::now();
     // More idle peers than the connector holds unauthenticated, none of them authenticated; few
     // enough that the test's own process may hold them, where it may open few files.
     let mut idle = Vec::new();
@@ -263,6 +266,23 @@ async fn peers_that_never_handshake_do_not_keep_a_host_out() {
     .await
     .expect("the host is served while the idle peers wait")
     .expect("the connector is placed");
+    let waited = began.elapsed();
+    assert!(waited < patience, "the host waited {waited:?}");
+    // The host took the place of one, and not of every one: the newer still wait to handshake.
+    // Each is asked of the kernel itself, which knows a peer closed whose end the runtime has not
+    // read yet.
+    let idle: Vec<std::net::TcpStream> = idle
+        .into_iter()
+        .map(|peer| peer.into_std().expect("the peer's socket"))
+        .collect();
+    let mut byte = [0; 1];
+    let open = idle.iter().filter(|peer| {
+        peer.set_nonblocking(true)
+            .expect("the socket does not block");
+        let read = peer.peek(&mut byte);
+        read.is_err_and(|error| error.kind() == std::io::ErrorKind::WouldBlock)
+    });
+    assert!(open.count() > 0, "every idle peer was closed");
     placed.connector.check().await.expect("the check passes");
     drop(idle);
 }
