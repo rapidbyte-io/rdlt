@@ -64,7 +64,7 @@ fn budget() -> MemoryBudget {
 
 fn staged_job(plan: &StreamPlan) -> PartitionJob {
     let mut job = job();
-    job.stage = Stage::new(plan, &[], None).map(Arc::new);
+    job.stage = Stage::new(plan, &[], &[], None).map(Arc::new);
     job
 }
 

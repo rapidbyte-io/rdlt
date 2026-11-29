@@ -42,7 +42,7 @@ impl Transformed {
         batch: RecordBatch,
     ) -> Result<Self, Untransformed> {
         let key: Vec<ColumnPath> = key.iter().copied().map(ColumnPath::from).collect();
-        let stage = Stage::new(plan, &key, None).ok_or(Untransformed::NoStage)?;
+        let stage = Stage::new(plan, &key, &key, None).ok_or(Untransformed::NoStage)?;
         let stream = plan.name().clone();
         let chain = stage
             .chain(batch.schema_ref())

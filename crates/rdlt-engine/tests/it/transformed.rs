@@ -851,6 +851,19 @@ async fn a_merged_filter_reading_beyond_the_key_refuses_an_update_it_keeps_leavi
         texts_of("partial_keyed_kept", "note"),
         [(2, Some("n2".to_owned()))]
     );
+    // Of a stream merged by another column, the source's key is beyond the key its table matches
+    // rows by.
+    let keyed = Even {
+        keyed: true,
+        lined: true,
+    };
+    let other = stream("people").key(["status"]).transform(code(keyed));
+    let outcome = partial_written("partial_keyed_other", other, WriteMode::Merge, 2).await;
+    let error = outcome.error.expect("the run fails");
+    assert_eq!(
+        (error.kind(), error.code()),
+        (ErrorKind::Transform, Some(codes::TRANSFORM_PARTIAL))
+    );
 }
 
 #[tokio::test]

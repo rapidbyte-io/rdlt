@@ -83,7 +83,7 @@ fn the_stage_s_chains_are_kept_for_the_input_schemas_met_last() {
     use crate::transform::stage::Stage;
 
     let plan = StreamPlan::new(StreamName::new("s").unwrap()).include_only(["id"]);
-    let stage = Stage::new(&plan, &[], None).unwrap();
+    let stage = Stage::new(&plan, &[], &[], None).unwrap();
     let inputs: Vec<Arc<Schema>> = (0..=super::CHAINS)
         .map(|n| schema(Field::new(format!("doc{n}"), DataType::Utf8, true)))
         .collect();

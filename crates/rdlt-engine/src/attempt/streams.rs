@@ -227,7 +227,7 @@ pub(crate) fn checked<'a>(
     check_transformed(plan, spec, &key)?;
     let primary = spec.primary_key().into_iter().flatten();
     let keys: Vec<ColumnPath> = primary.chain(&key).cloned().collect();
-    let stage = Stage::new(plan, &keys, spec.change_time()).map(Arc::new);
+    let stage = Stage::new(plan, &keys, &key, spec.change_time()).map(Arc::new);
     let declared = spec
         .schema()
         .map(|declared| kept(declared, plan, stage.as_deref()))
