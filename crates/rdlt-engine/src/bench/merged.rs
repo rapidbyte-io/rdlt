@@ -75,13 +75,27 @@ impl Merged {
     ///
     /// Panics where the runtime does not start.
     pub fn try_new(cores: Cores, rows: u64) -> Result<Self, ComputePoolError> {
+        Self::within(cores, rows, Runner::MEMORY)
+    }
+
+    /// The first `rows` orders, and an engine as [`Merged::try_new`] makes it, within a budget of
+    /// `memory` bytes.
+    ///
+    /// # Errors
+    ///
+    /// When the compute pool's threads do not start.
+    ///
+    /// # Panics
+    ///
+    /// Panics where the runtime does not start.
+    pub fn within(cores: Cores, rows: u64, memory: u64) -> Result<Self, ComputePoolError> {
         let stream = stream()
             .write(WriteMode::Merge)
             .key(["id"])
             .schema(SchemaSettings::new().nested(Nested::normalize()));
         let (pushes, keys) = orders(rows);
         Ok(Self {
-            runner: Runner::try_new(cores, "merged", stream, None)?,
+            runner: Runner::within(cores, "merged", vec![stream], None, memory)?,
             pushes,
             keys,
         })
