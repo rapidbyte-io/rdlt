@@ -655,6 +655,51 @@ async fn a_connector_is_told_which_host_it_serves_in_either_role_and_with_either
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_checkpoint_one_host_was_sent_is_its_own_to_report_and_no_other_host_s() {
+    use crate::acknowledged::{checkpoints_from, committed, handshake};
+
+    let changes = Served::new().with_source(acknowledging_source_factory::<ChangesSource>());
+    let connector = Connector::serving(changes, &["host", "other"], ListenLimits::default());
+    let id = ConnectorId::parse("io.rapidbyte.changes").expect("a valid id");
+    let reference = ConnectorRef::new(id).endpoint("grpcs://connector:7443");
+    let mut clients = Vec::new();
+    for host in ["host", "other"] {
+        let wire = connector.remote(host).wire(&reference).await;
+        let wire = wire.expect("the connector is dialed");
+        let mut client = client(wire, rdlt_host::Options::default())
+            .await
+            .expect("it connects");
+        let offered = handshake(&[rdlt_wire::ACKNOWLEDGED]);
+        client.rpc.handshake(offered).await.expect("it agrees");
+        let config_json =
+            r#"{"seed": 3, "streams": [{"name": "accounts", "keys": 4, "changes": 4}]}"#;
+        let configure = v1::ConfigureRequest {
+            config_json: config_json.to_owned(),
+        };
+        client
+            .rpc
+            .configure(configure)
+            .await
+            .expect("it is configured");
+        clients.push(client);
+    }
+    let mut other = clients.pop().expect("a client of the other host");
+    let mut host = clients.pop().expect("a client of the host");
+    let sent = checkpoints_from(&mut host, "accounts", "changes", None).await;
+    let checkpoint = sent.first().expect("a checkpoint is sent").clone();
+    let reported = || committed("accounts", "changes", checkpoint.clone());
+    let refused = other
+        .rpc
+        .committed(reported())
+        .await
+        .expect_err("not its own");
+    let refused = rdlt_connector::wire::error(&refused, &|text| text);
+    assert_eq!(refused.code(), Some("position_unsent"), "{refused}");
+    let heard = host.rpc.committed(reported()).await;
+    heard.expect("the host it was sent to reports it");
+}
+
+#[tokio::test(start_paused = true)]
 async fn hosts_serving_fewer_sessions_each_keep_a_share_no_other_host_can_take() {
     // What `--max-sessions 8` makes of the limits for two named hosts.
     let limits = ListenLimits::default()
