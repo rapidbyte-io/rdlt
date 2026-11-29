@@ -142,6 +142,16 @@ pub(super) fn number() -> impl Strategy<Value = Number> {
     })
 }
 
+/// A number whose mantissa is long enough to cancel an exponent of 4 to 6 digits, which the fast
+/// parse reads to its first four.
+fn cancelling() -> impl Strategy<Value = Number> {
+    prop_oneof![
+        "-?0\\.0{600,2000}[1-9][eE]\\+?[1-9][0-9]{3,5}",
+        "-?[1-9]0{600,2000}[eE]-[1-9][0-9]{3,5}",
+    ]
+    .prop_map(Number::new)
+}
+
 /// A decimal type of `precision` digits and no scale.
 fn decimal(precision: u8) -> LogicalType {
     LogicalType::Decimal(DecimalType::new(precision, 0).expect("a decimal type"))
@@ -266,6 +276,7 @@ proptest! {
         numbers in prop_oneof![
             prop::collection::vec(integer(), 1..6),
             prop::collection::vec(number(), 1..6),
+            prop::collection::vec(prop_oneof![3 => number(), 1 => cancelling()], 1..6),
         ],
     ) {
         let records: Vec<String> = numbers
