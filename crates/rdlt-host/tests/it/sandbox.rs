@@ -281,8 +281,8 @@ pub(crate) mod bubblewrap {
         std::fs::create_dir(&read).expect("a directory");
         std::fs::create_dir(&write).expect("a directory");
         std::fs::write(read.join("given"), "given").expect("it writes");
+        std::fs::write(granted.path().join("other"), "beside both").expect("it writes");
         let granting = local.clone().always_readable(&read).writable(&write);
-        let granted_ref = alone.clone().write(&write).network();
         let reaching = serde_json::json!({
             "readable": [read.join("given")],
             "writes": write.join("made"),
@@ -291,7 +291,7 @@ pub(crate) mod bubblewrap {
             "only_its_descriptors": true,
         });
         let source = granting
-            .source(&granted_ref, &reaching)
+            .source(&alone.clone().write(&write).network(), &reaching)
             .await
             .expect("it starts");
         source
