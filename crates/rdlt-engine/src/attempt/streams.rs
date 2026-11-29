@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rdlt_connector::{
     Capabilities, Catalog, Checkpointing, ColumnKey, ColumnPath, GenerationId, PipelineState,
-    ReadMode, SchemaVersion, StreamSpec, TablePath, TableRef, TableSchema,
+    ReadMode, SchemaVersion, StreamName, StreamSpec, TablePath, TableRef, TableSchema,
 };
 
 use self::prepare::prepare;
@@ -20,6 +20,7 @@ use self::unprepared::{keying, path, refusal};
 use super::check::{check_excluded, check_stream, check_transformed};
 use super::sequences::Keying;
 use super::{Planned, RunContext, together, within_partition_limit};
+use crate::compute::Pool;
 use crate::coordinator::{FullRead, Phases, StreamRun, Template};
 use crate::error::{Error, codes};
 use crate::limits::PLANS_AT_ONCE;
@@ -42,8 +43,9 @@ pub(super) struct Planning<'a> {
 
 impl<'a> Planning<'a> {
     /// Plans `plans`' streams: each checked in plan order against the catalog and the
-    /// destination, then their partitions planned by the source all together, [`PLANS_AT_ONCE`]
-    /// at most at once, then, in plan order, each one's table prepared and its partitions taken.
+    /// destination, what its transforms make of its declared schema planned on the compute pool,
+    /// then their partitions planned by the source all together, [`PLANS_AT_ONCE`] at most at
+    /// once, then, in plan order, each one's table prepared and its partitions taken.
     ///
     /// A failure no retry mends that is known before any table is prepared changes no table. A
     /// stream the checks refuse fails the run before the source plans any. Once every plan has
@@ -63,10 +65,14 @@ impl<'a> Planning<'a> {
         plans: &[StreamPlan],
         tables: &Tables,
     ) -> Result<Vec<Planned>, Error> {
+        let pool = Pool::new(
+            Arc::clone(&self.context.env),
+            Arc::clone(&self.context.tally),
+        );
         let mut accepted = Vec::with_capacity(plans.len());
         for plan in plans {
-            let checked = checked(&self.capabilities, &self.context.plan, plan, self.catalog)?;
-            accepted.push(checked);
+            let (capabilities, pipeline) = (&self.capabilities, &self.context.plan);
+            accepted.push(checked(capabilities, pipeline, plan, self.catalog, &pool).await?);
         }
         let reads: Vec<Read> = plans
             .iter()
@@ -212,12 +218,14 @@ pub(crate) struct Checked<'a> {
 
 /// Checks `plan`'s settings, in a run of `pipeline`, against the catalog and the destination's
 /// `capabilities`, none of which a stream's table work changes, and builds its stage and declared
-/// schema.
-pub(crate) fn checked<'a>(
+/// schema, what the stage makes of the schema planned on `pool`: a transform may take seconds to
+/// plan, which no task of the runtime waits through.
+pub(crate) async fn checked<'a>(
     capabilities: &Capabilities,
     pipeline: &PipelinePlan,
     plan: &StreamPlan,
     catalog: &'a Catalog,
+    pool: &Pool,
 ) -> Result<Checked<'a>, Error> {
     let spec = check_stream(capabilities, plan, catalog)?;
     check_excluded(plan, spec)?;
@@ -230,8 +238,17 @@ pub(crate) fn checked<'a>(
     let stage = Stage::new(plan, &keys, &key, spec.change_time()).map(Arc::new);
     let declared = spec
         .schema()
-        .map(|declared| kept(declared, plan, stage.as_deref()))
+        .map(|declared| kept(declared, plan))
         .transpose()?;
+    let declared = match (declared, &stage) {
+        (Some(declared), Some(stage)) => {
+            let (name, stage) = (plan.name().clone(), Arc::clone(stage));
+            let staging = move || staged(&declared, &name, &stage);
+            let made = pool.run_all([staging]).await.pop();
+            Some(made.ok_or_else(|| Error::internal("the pool returned no schema"))??)
+        }
+        (declared, _) => declared,
+    };
     let shape = max_depth.map(|max_depth| shape(plan, max_depth, &key));
     Ok(Checked {
         spec,
@@ -365,26 +382,23 @@ fn shape(plan: &StreamPlan, max_depth: u8, key: &[ColumnPath]) -> Shape {
     }
 }
 
-/// `declared`, a stream's declared schema, as its stage makes it: without the columns `plan`
-/// excludes, and through its include and transforms where it has a `stage`.
-fn kept(
-    declared: &TableSchema,
-    plan: &StreamPlan,
-    stage: Option<&Stage>,
-) -> Result<TableSchema, Error> {
+/// `declared`, a stream's declared schema, without the columns `plan` excludes.
+fn kept(declared: &TableSchema, plan: &StreamPlan) -> Result<TableSchema, Error> {
     let name = plan.name();
     let exclusion = plan.exclusion();
     let fields = declared.fields().iter();
     let kept = fields.filter(|field| !exclusion.contains(field.name()));
-    let kept = TableSchema::new(kept.cloned().collect()).map_err(|error| {
+    TableSchema::new(kept.cloned().collect()).map_err(|error| {
         Error::internal(format!(
             "stream {name}: its declared schema without the columns it excludes: {error}"
         ))
         .with_stream(name)
-    })?;
-    let Some(stage) = stage else {
-        return Ok(kept);
-    };
+    })
+}
+
+/// `kept`, the declared schema of stream `name` without the columns it excludes, through its
+/// `stage`'s include and transforms.
+fn staged(kept: &TableSchema, name: &StreamName, stage: &Stage) -> Result<TableSchema, Error> {
     let chain = stage
         .declared(&Arc::new(kept.to_arrow()))
         .map_err(|refusal| refused(name, refusal))?;
