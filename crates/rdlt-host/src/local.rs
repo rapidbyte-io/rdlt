@@ -21,7 +21,7 @@ use crate::secrets::{Config, Redactions, SecretResolver, Secrets};
 use crate::supervise::{Configured, Gate, Spawned, Start, Supervisor};
 use binary::{Binary, Unfit};
 pub use bubblewrap::Bubblewrap;
-use grants::{Chain, Claim, Guarded, Lease, Leases, Opened, Program, Roots};
+use grants::{Chain, Claim, Guarded, Lease, Leases, Opened, Program, Roots, linked};
 #[cfg(feature = "sim")]
 pub use process::{Ended, Played, Playing};
 pub use process::{Interrupts, LastWords, Lingering, StopsSpawned, Witness, spawned, stop_spawned};
@@ -378,6 +378,24 @@ impl Local {
         } else {
             (Access::default(), Vec::new())
         };
+        let refused = |source| ProviderError::Sandbox {
+            id: reference.id.clone(),
+            source,
+        };
+        if let Some(sandbox) = self.sandbox.as_ref().filter(|_| confined) {
+            let tree = binary.tree().map(|tree| tree.path.as_path());
+            let asked = access
+                .read
+                .iter()
+                .chain(&access.write)
+                .map(PathBuf::as_path);
+            let bound = shared_reads
+                .iter()
+                .map(PathBuf::as_path)
+                .chain(tree)
+                .chain(asked);
+            linked(bound, &sandbox.links()).map_err(refused)?;
+        }
         let claim = Claim {
             access,
             shared_reads,
@@ -385,10 +403,6 @@ impl Local {
             guarded: self.guarded(),
             programs,
             tree: binary.tree().cloned(),
-        };
-        let refused = |source| ProviderError::Sandbox {
-            id: reference.id.clone(),
-            source,
         };
         #[cfg(feature = "sim")]
         if self.played.is_some() {

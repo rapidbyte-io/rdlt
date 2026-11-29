@@ -350,4 +350,14 @@ impl Sandbox for Bubblewrap {
     fn programs(&self) -> Vec<PathBuf> {
         vec![self.launcher.clone()]
     }
+
+    /// The system directories the host has as links, as `/lib` where its `/usr` is merged, which
+    /// the sandbox makes as the same links.
+    fn links(&self) -> Vec<(PathBuf, PathBuf)> {
+        let linked = |system: &str| {
+            let target = std::fs::read_link(system).ok()?;
+            Some((PathBuf::from(system), Path::new("/").join(target)))
+        };
+        Self::SYSTEM.into_iter().filter_map(linked).collect()
+    }
 }

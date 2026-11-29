@@ -3,9 +3,10 @@
 //!
 //! A grant must lie within a root its operator lets grants be made in, and a root that may be
 //! written must hold nothing that decides what the host runs or keeps. A reference asks for a
-//! bounded number of paths. One pipeline's connector is not granted what another's running now
-//! was, unless both grants say they may be shared; no grant may write a program any placement
-//! runs; and no placement runs a program a grant held now may write.
+//! bounded number of paths, and a placement binds none reached through another it binds. One
+//! pipeline's connector is not granted what another's running now was, unless both grants say
+//! they may be shared; no grant may write a program any placement runs; and no placement runs a
+//! program a grant held now may write.
 
 mod opened;
 #[cfg(test)]
@@ -14,7 +15,7 @@ mod tests;
 use std::fs::File;
 use std::io;
 use std::os::unix::fs::MetadataExt as _;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Weak};
 use std::time::Duration;
@@ -341,6 +342,8 @@ impl Leases {
         // The operator's, as the system's directories are: no root need let it be read. A
         // trusted connector's reads are held and bound nowhere.
         let reads: Vec<_> = shared.into_iter().chain(tree).chain(reads).collect();
+        let bound: Vec<&Path> = reads.iter().chain(&writes).map(|(path, _)| *path).collect();
+        nested(&bound)?;
         self.held(claim, programs, reads, writes)
     }
 
@@ -493,6 +496,79 @@ fn launchers(files: &[PathBuf]) -> Result<Vec<Program>, SandboxError> {
         }
     }
     Ok(launchers)
+}
+
+/// Refuses a placement one of whose `bound` paths is reached through another: the launcher finds
+/// where it mounts each path by its name, a step at a time through the mounts made before it,
+/// and whoever may write a path the walk steps beneath can lead the rest of it elsewhere.
+///
+/// Each step is a name in turn, `..` taking the name before it; a step equal to another path
+/// passes no link of that path's, and one strictly beneath it may.
+fn nested(bound: &[&Path]) -> Result<(), SandboxError> {
+    let resolved: Vec<PathBuf> = bound.iter().map(|path| lexical(path)).collect();
+    for (at, path) in bound.iter().enumerate() {
+        let mut walked = PathBuf::new();
+        for component in path.components() {
+            if component == Component::ParentDir {
+                walked.pop();
+                continue;
+            }
+            walked.push(component);
+            let through = resolved
+                .iter()
+                .enumerate()
+                .any(|(other, outer)| other != at && walked != *outer && walked.starts_with(outer));
+            if through {
+                return Err(SandboxError::Nested {
+                    path: path.to_path_buf(),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Refuses a path of `bound` whose walk passes through one of `links`, a name the sandbox makes as
+/// a link to a path, and goes on: the link is resolved where the walk does not see it, so the
+/// path is asked for as it is spelled through the link's target.
+pub(crate) fn linked<'a>(
+    bound: impl IntoIterator<Item = &'a Path>,
+    links: &[(PathBuf, PathBuf)],
+) -> Result<(), SandboxError> {
+    for path in bound {
+        let mut walked = PathBuf::new();
+        let mut components = path.components().peekable();
+        while let Some(component) = components.next() {
+            if component == Component::ParentDir {
+                walked.pop();
+                continue;
+            }
+            walked.push(component);
+            let Some((_, target)) = links.iter().find(|(link, _)| *link == walked) else {
+                continue;
+            };
+            if components.peek().is_some() {
+                return Err(SandboxError::Linked {
+                    path: path.to_owned(),
+                    instead: target.join(components.by_ref().collect::<PathBuf>()),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The absolute `path` with each `..` taking the name before it: where a walk to it ends.
+fn lexical(path: &Path) -> PathBuf {
+    let mut resolved = PathBuf::new();
+    for component in path.components() {
+        if component == Component::ParentDir {
+            resolved.pop();
+        } else {
+            resolved.push(component);
+        }
+    }
+    resolved
 }
 
 /// Refuses a root of `roots`, each one that may be written, that holds or lies within one of

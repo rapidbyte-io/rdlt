@@ -86,10 +86,12 @@ pub(crate) struct HostArgs {
     /// Runs local connectors with your own access, in no sandbox.
     #[arg(long, global = true)]
     pub(crate) trust_binaries: bool,
-    /// A root a document may let its connectors write beneath.
+    /// A root a document may let its connectors write beneath; `rdlt certify` grants each root to
+    /// its connector, so give it roots side by side, none beneath another.
     #[arg(long, value_name = "PATH", global = true)]
     pub(crate) writable: Vec<PathBuf>,
-    /// A root a document may let its connectors read beneath.
+    /// A root a document may let its connectors read beneath; `rdlt certify` grants each root to
+    /// its connector, so give it roots side by side, none beneath another.
     #[arg(long, value_name = "PATH", global = true)]
     pub(crate) readable: Vec<PathBuf>,
     /// Lets a document let its sandboxed connectors share this host's network, its loopback

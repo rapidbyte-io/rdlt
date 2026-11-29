@@ -155,6 +155,27 @@ pub enum SandboxError {
         /// Paths: how many one reference may ask for.
         limit: usize,
     },
+    /// A path granted is reached through another path the connector is given, where whoever may
+    /// write that one could have this one mounted elsewhere: the two are asked for side by side.
+    #[error("the granted path {} is reached through another path the connector is given", path.display())]
+    Nested {
+        /// The path.
+        path: PathBuf,
+    },
+    /// A path granted is reached through a name the sandbox makes as a link, which a walk of the
+    /// path does not follow: the path is asked for as `instead` spells it, through the link's
+    /// target.
+    #[error(
+        "the granted path {} is reached through a link the sandbox makes: grant it as {}",
+        path.display(),
+        instead.display()
+    )]
+    Linked {
+        /// The path.
+        path: PathBuf,
+        /// The same path, through the link's target.
+        instead: PathBuf,
+    },
     /// A path granted lies within no root its operator lets grants be made in: one to be
     /// written within no root that may be written.
     #[error("the granted path {} lies outside every path grants may be made in", path.display())]
@@ -235,6 +256,8 @@ impl SandboxError {
             Self::Failed { .. } => "sandbox_failed",
             Self::Grant { .. } => "sandbox_grant",
             Self::TooMany { .. } => "grant_too_many",
+            Self::Nested { .. } => "grant_nested",
+            Self::Linked { .. } => "grant_linked",
             Self::Outside { .. } => "grant_outside",
             Self::Guarded { .. } => "grant_root_guarded",
             Self::Overlap { .. } => "grant_overlap",
@@ -299,6 +322,10 @@ pub trait Sandbox: fmt::Debug + Send + Sync {
     fn programs(&self) -> Vec<PathBuf> {
         Vec::new()
     }
+
+    /// The names it makes as links in the sandbox, each with the path it leads to: no path a
+    /// connector is granted may be reached through one.
+    fn links(&self) -> Vec<(PathBuf, PathBuf)>;
 }
 
 #[cfg(test)]

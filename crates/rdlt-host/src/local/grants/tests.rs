@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use super::{Chain, Claim, Guarded, Lease, Leases, Opened, Program, Roots};
+use super::{Chain, Claim, Guarded, Lease, Leases, Opened, Program, Roots, linked};
 use crate::limits::GRANTS;
 use crate::local::sandbox::{Access, SandboxError};
 
@@ -333,6 +333,87 @@ fn a_path_asked_for_again_is_held_once_and_one_both_read_and_written_as_written(
         .map(|bound| (bound.at.clone(), bound.write))
         .collect();
     assert_eq!(bound, [(read, false), (written, true)]);
+}
+
+#[test]
+fn a_path_reached_through_another_the_connector_is_given_is_refused_however_it_is_named() {
+    let root = tempfile::tempdir().expect("a temporary directory");
+    let outer = dir(root.path(), "s");
+    let inner = dir(&outer, "t/sub");
+    dir(root.path(), "x");
+    // A link in the outer path that a walk steps through and out of again by `..`.
+    dir(root.path(), "a/b");
+    dir(root.path(), "y");
+    std::os::unix::fs::symlink(root.path().join("a/b"), outer.join("deep")).expect("a link");
+    let (back, beside) = (outer.join("deep/.."), outer.join("deep/../../y"));
+    // A link in the outer path, out of it: what the inner path names lies elsewhere, and is
+    // found through the outer path all the same.
+    let elsewhere = dir(root.path(), "elsewhere/sub");
+    std::os::unix::fs::symlink(root.path().join("elsewhere"), outer.join("link")).expect("a link");
+    let linked = outer.join("link/sub");
+    let dotted = root.path().join("x/../s/t/sub");
+    let leases = Leases::default();
+    let under = || Asked::under(root.path());
+    let mut by_all = under().reading(&inner);
+    by_all.shared_reads.push(outer.clone());
+    for (asked, beneath) in [
+        (under().reading(&outer).writing(&inner), &inner),
+        (under().writing(&outer).writing(&inner), &inner),
+        (under().writing(&inner).reading(&outer), &inner),
+        (by_all, &inner),
+        (under().reading(&outer).writing(&linked), &linked),
+        (under().reading(&outer).writing(&dotted), &dotted),
+        (under().reading(&outer).writing(&back), &back),
+        (under().reading(&outer).writing(&beside), &beside),
+    ] {
+        let refused = asked
+            .taken(&leases)
+            .expect_err("it is reached through another");
+        let nested = SandboxError::Nested {
+            path: beneath.clone(),
+        };
+        assert_eq!(refused, nested, "{}", beneath.display());
+        assert_eq!(refused.code(), "grant_nested");
+    }
+    // Side by side, each is found by a path of its own, the target of a link in another among
+    // them, and a path whose walk takes a `..` clear of every other.
+    let clear = root.path().join("x/../y");
+    let side = under().reading(&inner).writing(&elsewhere);
+    drop(side.taken(&leases).expect("side by side"));
+    let side = under().reading(&outer).writing(&clear);
+    drop(side.taken(&leases).expect("side by side"));
+    let through = under().reading(&outer).writing(&elsewhere);
+    drop(
+        through
+            .taken(&leases)
+            .expect("a link's target is bound at its own path"),
+    );
+}
+
+#[test]
+fn a_path_walked_through_a_link_the_sandbox_makes_is_refused_naming_its_spelling() {
+    let links = [(PathBuf::from("/lib"), PathBuf::from("/usr/lib"))];
+    for (path, instead) in [
+        ("/lib/../share/doc/t/..", "/usr/lib/../share/doc/t/.."),
+        (
+            "/lib/python3/site-packages",
+            "/usr/lib/python3/site-packages",
+        ),
+        ("/x/../lib/y", "/usr/lib/y"),
+    ] {
+        let path = Path::new(path);
+        let refused = linked([path], &links).expect_err("it is walked through a link");
+        let named = SandboxError::Linked {
+            path: path.to_owned(),
+            instead: PathBuf::from(instead),
+        };
+        assert_eq!(refused, named, "{}", path.display());
+        assert_eq!(refused.code(), "grant_linked");
+    }
+    // Through the target, and at the link itself, no link is walked through.
+    for path in ["/usr/lib/../share/doc", "/lib", "/library/x"] {
+        linked([Path::new(path)], &links).unwrap_or_else(|refused| panic!("{path}: {refused}"));
+    }
 }
 
 #[test]
