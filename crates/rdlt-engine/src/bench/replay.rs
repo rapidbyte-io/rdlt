@@ -22,6 +22,7 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 use serde_json::{Deserializer, Value, json};
 
+use super::{Cell, Passthrough, logical_bytes};
 use crate::env::{Env, InlineEnv};
 
 static REPLAYS: LazyLock<Mutex<BTreeMap<String, Arc<Replayed>>>> = LazyLock::new(Mutex::default);
@@ -40,14 +41,39 @@ pub enum Replayed {
     /// JSON records one after another, each push's records pushed as one call of
     /// [`Emitter::rows`] makes them.
     Rows(Vec<Bytes>),
+    /// `batches` batches of `rows` rows of the passthrough workload's columns, their ids running
+    /// on from one batch to the next, each made as it is pushed: what the engine holds of them is
+    /// memory its run adds.
+    Made {
+        /// Rows a batch.
+        rows: u32,
+        /// Batches pushed.
+        batches: u32,
+    },
 }
 
 impl Replayed {
+    /// Bytes: what the replay pushes, its batches' logical bytes or its JSON's length.
+    pub fn bytes(&self) -> u64 {
+        match self {
+            Self::Batches(batches) => logical_bytes(batches),
+            Self::Json(pushes) | Self::Rows(pushes) => {
+                pushes.iter().map(|push| push.len() as u64).sum()
+            }
+            Self::Made { rows, batches } => Passthrough::bytes(Cell {
+                rows: *rows,
+                batches: *batches,
+                ..Cell::PAIRED
+            }),
+        }
+    }
+
     /// How many pushes the replay makes.
     pub fn pushes(&self) -> usize {
         match self {
             Self::Batches(batches) => batches.len(),
             Self::Json(pushes) | Self::Rows(pushes) => pushes.len(),
+            Self::Made { batches, .. } => usize::try_from(*batches).unwrap_or(usize::MAX),
         }
     }
 }
@@ -316,6 +342,10 @@ impl ReadStream<Replay> for Events {
                 Replayed::Batches(batches) => out.batch(batches[index].clone()).await?,
                 Replayed::Json(pushes) => out.json(pushes[index].clone()).await?,
                 Replayed::Rows(pushes) => out.rows(&records(&pushes[index])?).await?,
+                Replayed::Made { rows, .. } => {
+                    let first = i64::try_from(index).unwrap_or(i64::MAX) * i64::from(*rows);
+                    out.batch(Passthrough::batch(first, *rows)).await?;
+                }
             }
             let pushed = index + 1;
             if (pushed - share.start).is_multiple_of(source.every.get()) || pushed == share.end {

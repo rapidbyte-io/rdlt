@@ -168,12 +168,7 @@ impl Wide {
         replayed: Replayed,
         rows: u64,
     ) -> Result<Self, ComputePoolError> {
-        let bytes = match &replayed {
-            Replayed::Batches(batches) => logical_bytes(batches),
-            Replayed::Json(pushes) | Replayed::Rows(pushes) => {
-                pushes.iter().map(|push| push.len() as u64).sum()
-            }
-        };
+        let bytes = replayed.bytes();
         Ok(Self {
             runner: Runner::try_new(cores, "wide", stream, None)?,
             replayed: Arc::new(replayed),

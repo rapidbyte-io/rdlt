@@ -50,7 +50,7 @@ pub use merged::{Merged, Staging};
 pub use mix::Mix;
 pub use mixed::Mixed;
 pub use normalized::Normalized;
-pub use passthrough::Passthrough;
+pub use passthrough::{MadePassthrough, Passthrough};
 pub use pools::pool_cores;
 pub use readings::Readings;
 pub use replay::{

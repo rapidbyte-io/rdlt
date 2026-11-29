@@ -3,7 +3,8 @@
 //! limit ADR 0039's bound gives it.
 //!
 //! The call is `resident <workload> <cores>`, the workload `passthrough` or `normalized`. The
-//! peak is reset once the inputs are made, so it counts what the run adds to the inputs' base. A
+//! peak is reset once the inputs are made, so it counts what the run adds to the inputs' base;
+//! the passthrough's source makes each batch as it pushes it, so the base holds none of them. A
 //! test runner lists the bench with `--list` and finds no test in it, and cargo's `--bench` is
 //! ignored. The exit code is 1 where the run exceeds its limit, and 2 on a wrong call or on a host
 //! without `/proc`.
@@ -14,7 +15,9 @@ use std::num::{NonZeroU64, NonZeroUsize};
 use std::process::ExitCode;
 
 use rdlt_engine::Cores;
-use rdlt_engine::bench::{Cell, Normalized, Passthrough, Resident, reset_peak, resident_kib};
+use rdlt_engine::bench::{
+    Cell, MadePassthrough, Normalized, Passthrough, Resident, reset_peak, resident_kib,
+};
 
 /// Bytes: the budget each run is given.
 const MEMORY: u64 = 256 << 20;
@@ -105,13 +108,13 @@ fn field(name: &str) -> u64 {
 fn run(workload: &str, cores: Cores) -> (u64, u64, u64, u64) {
     let host = "the pool starts";
     if workload == "passthrough" {
-        let bench = Passthrough::try_new(cores, Cell::PAIRED).expect(host);
+        let bench = MadePassthrough::try_new(cores, Cell::PAIRED, MEMORY).expect(host);
         let push = Passthrough::bytes(Cell {
             batches: 1,
             ..Cell::PAIRED
         });
         let base = rebase();
-        let report = bench.engine_report();
+        let report = bench.report();
         (report.peak_memory, base, field("VmHWM"), push)
     } else {
         let per_push = NonZeroU64::new(PER_PUSH).expect("not zero");
