@@ -310,6 +310,13 @@ determinism under simulation whatever the configuration says.
     replacement by a literal one growth a byte, and a number, a time or a truth its type's
     width. An expression's bound is twice its nodes' outputs, for builders that double, and a
     view builder's first block, 16 KiB, for each array of text.
+  - `AND` and `OR` evaluate both their operands on every row and combine them as three-valued
+    logic does. DataFusion evaluates the second operand only on the rows the first leaves
+    undecided, where they are few on a copy of those rows of every column the batch holds, so
+    whether a division by zero behind an `AND` failed a batch would depend on its other rows, and
+    the copy on columns no expression reads. So neither operand guards the other: `qty <> 0 AND
+    total / qty > 1` fails every batch holding a row whose `qty` is zero. A `CASE` guards its
+    branches, which run only on the rows that reach them.
   - A `CASE`, `coalesce`'s among them, runs each branch on a copy of the rows that reach it, of
     every column it reads, and a `CASE` within a branch copies its rows again. So beside its
     branches a `CASE` is charged two copies of each column it reads, the rows left to test and

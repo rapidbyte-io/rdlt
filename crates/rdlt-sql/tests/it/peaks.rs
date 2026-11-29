@@ -1,6 +1,6 @@
 //! What a query holds at its peak, the copies its `CASE`s make of their rows among it, within
-//! the bound it declares: nests of `CASE` of every form, over text and over numbers alone, on a
-//! batch whole and cut.
+//! the bound it declares: nests of `CASE` of every form, over text and over numbers alone, and
+//! `AND` and `OR`, on a batch whole and cut.
 
 use std::sync::Arc;
 
@@ -105,6 +105,62 @@ fn what_a_nest_of_case_holds_at_its_peak_stays_within_its_bound() {
                             "{text} on {rows} rows, views {view}: {held} > {limit}"
                         );
                     }
+                }
+            }
+        }
+    }
+}
+
+/// Columns of text [`wide`] holds beside its numbers, which no expression reads.
+const TEXTS: usize = 4;
+
+/// `n`, each row's index, and [`TEXTS`] columns of a kilobyte of text a row, as views of it where
+/// `view` says.
+fn wide(view: bool) -> RecordBatch {
+    let n: ArrayRef = Arc::new(Int64Array::from_iter_values(
+        (0..ROWS).map(|row| i64::try_from(row).expect("few rows")),
+    ));
+    let mut columns = vec![("n".to_owned(), n)];
+    for column in 0..TEXTS {
+        let texts = (0..ROWS).map(|row| format!("{row:0>TEXT$}"));
+        let t: ArrayRef = if view {
+            Arc::new(StringViewArray::from_iter_values(texts))
+        } else {
+            Arc::new(StringArray::from_iter_values(texts))
+        };
+        columns.push((format!("t{column}"), t));
+    }
+    RecordBatch::try_from_iter(columns).expect("the columns are of one length")
+}
+
+#[test]
+fn what_an_and_or_an_or_holds_at_its_peak_stays_within_its_bound() {
+    // A first operand true, for an `AND`, or false, for an `OR`, on a fifth of the rows or fewer
+    // has DataFusion evaluate the second on a copy of those rows, of every column the batch holds.
+    let fifth = ROWS / 5 - 1;
+    for view in [false, true] {
+        let whole = wide(view);
+        for part in [whole.clone(), whole.slice(1, ROWS - 2)] {
+            for predicate in [
+                format!("n < {fifth} AND n >= 0"),
+                format!("n >= {fifth} OR n < 0"),
+            ] {
+                let projected = format!("SELECT {predicate} AS y FROM input");
+                let filtered = format!("SELECT n FROM input WHERE {predicate}");
+                for text in [projected, filtered] {
+                    let sql = Sql::parse(&text).unwrap_or_else(|error| panic!("{error}"));
+                    let bound = sql.bound(part.schema_ref()).expect("the query plans");
+                    let held = peak(|| {
+                        let kept = sql.keep(&part).expect("the filter runs");
+                        let applied = sql.apply(part.clone()).expect("the query runs");
+                        (kept, applied)
+                    });
+                    let limit = bound.of(&part);
+                    let rows = part.num_rows();
+                    assert!(
+                        held <= limit,
+                        "{text} on {rows} rows, views {view}: {held} > {limit}"
+                    );
                 }
             }
         }
