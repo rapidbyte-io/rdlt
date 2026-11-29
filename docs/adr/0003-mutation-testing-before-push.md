@@ -25,8 +25,10 @@ same check on a CI runner.
   runner-hours than a night gives it, and more with each package that joins it, so each crate's
   mutants are cut into shards that finish within their limit; the large crates' shards are taken
   a quarter a night and the small crates run whole every night, so a missed mutant is found
-  within four nights. A mutant it finds is fixed the next day, and
-  one a crate's `catching` packages missed adds the package that caught it.
+  within four nights. A night's quarter is its run's number modulo four, so a failed shard run
+  again, on whatever day, tests the mutants it failed on, and any four runs in a row that run
+  their own quarter test every quarter. A mutant it finds is fixed the next day, and one a crate's
+  `catching` packages missed adds the package that caught it.
 - Mutants build with the `mutants` cargo profile: no debug info, dependencies optimised, and
   incremental builds, which make rebuilding per mutant cheap. `just mutants-diff` runs four jobs
   by default; the nightly runs two mutants at once on two test threads each, linked by mold.

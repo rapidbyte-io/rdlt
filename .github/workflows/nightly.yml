@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       night:
-        description: The night of the mutation pass's four to run, 0 to 3; today's where empty
+        description: The night of the mutation pass's four to run, 0 to 3; the run's own where empty
         required: false
         default: ""
 
@@ -382,10 +382,11 @@ jobs:
   # The full mutation pass: every crate's mutants against the tests of every package that links
   # the crate, its own first. On CI's runners a mutant takes about a minute, so the pass runs over
   # four nights: each crate's mutants are cut into shards, and the shards of the large crates are
-  # taken in turn, a quarter a night, while the small crates run whole every night. `night` runs
-  # another night's quarter. A mutant no test catches runs every linking package's tests, and a
-  # shard cut off at its limit reports none of its mutants: the limit is half again the longest
-  # shard, which grows with each package that joins the pass and links the crate.
+  # taken in turn, a quarter a run, while the small crates run whole every night. A run's quarter is
+  # its number modulo four, which a re-run of any of its jobs keeps whenever it starts; `night`
+  # runs another. A mutant no test catches runs every linking package's tests, and a shard cut off
+  # at its limit reports none of its mutants: the limit is half again the longest shard, which
+  # grows with each package that joins the pass and links the crate.
   mutants:
     runs-on: ubuntu-24.04
     timeout-minutes: 240
@@ -460,12 +461,13 @@ jobs:
           df -h / /tmp
       # Two mutants at once on four cores, each tested on two threads, and linked by mold.
       - run: |
-          night="${NIGHT:-$(( $(date -u +%s) / 86400 % 4 ))}"
+          night="${NIGHT:-$(( RUN % 4 ))}"
           [[ $night =~ ^[0-3]$ ]] || { echo "night must be 0 to 3" >&2; exit 2; }
           shard=$(( ${{ matrix.part }} * ${{ matrix.every }} + night % ${{ matrix.every }} ))
           just mutants "${{ matrix.crate }}" --shard "$shard/${{ matrix.of }}" -j 2
         env:
           NIGHT: ${{ inputs.night }}
+          RUN: ${{ github.run_number }}
           RDLT_REQUIRE_SANDBOX: "1"
           RDLT_REQUIRE_SYSTEM_PYTHON: "1"
           NEXTEST_TEST_THREADS: "2"
