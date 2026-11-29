@@ -3,6 +3,7 @@
 mod capabilities;
 pub(crate) mod ends;
 mod hangs;
+mod landings;
 mod named;
 mod pressure;
 mod pushes;
@@ -32,6 +33,8 @@ use crate::workload::Workload;
 use capabilities::capabilities;
 use ends::Ends;
 use hangs::Hangs;
+pub(crate) use landings::Disruption;
+use landings::Landings;
 pub(crate) use named::{Named, Naming};
 pub(crate) use pressure::Pressure;
 pub(crate) use pushes::Largest;
@@ -106,6 +109,8 @@ pub struct World {
     hangs: Mutex<Hangs>,
     /// Which tries of commits answered transiently are left running, drawn apart from `rng`.
     delays: Mutex<SplitMix64>,
+    /// Which call of the connectors a disruption lands at, drawn apart from `rng`.
+    landings: Mutex<Landings>,
     /// The point whose next call a test has fail, faults on or off.
     failing: Mutex<Option<FaultPoint>>,
     pub(crate) store: Mutex<Store>,
@@ -147,6 +152,10 @@ const HANGS: u64 = 0x0068_616e_6773;
 
 /// What the draws of tries left running mix into the fault draws' seed: "delays" in ASCII.
 const DELAYS: u64 = 0x6465_6c61_7973;
+
+/// What the draws of the calls disruptions land at mix into the fault draws' seed: "landing" in
+/// ASCII.
+const LANDINGS: u64 = 0x006c_616e_6469_6e67;
 
 static WORLDS: LazyLock<Mutex<BTreeMap<String, Arc<World>>>> = LazyLock::new(Mutex::default);
 
@@ -213,6 +222,7 @@ impl World {
             faulty: AtomicBool::new(false),
             hangs: Mutex::new(Hangs::new(rng.clone().next_u64() ^ HANGS)),
             delays: Mutex::new(SplitMix64::new(rng.clone().next_u64() ^ DELAYS)),
+            landings: Mutex::new(Landings::new(rng.clone().next_u64() ^ LANDINGS)),
             failing: Mutex::new(None),
             rng: Mutex::new(SplitMix64::new(rng.next_u64())),
             store: Mutex::new(Store::default()),
@@ -282,6 +292,7 @@ impl World {
             faulty: AtomicBool::new(false),
             hangs: Mutex::new(Hangs::new(rng.clone().next_u64() ^ HANGS)),
             delays: Mutex::new(SplitMix64::new(rng.clone().next_u64() ^ DELAYS)),
+            landings: Mutex::new(Landings::new(rng.clone().next_u64() ^ LANDINGS)),
             failing: Mutex::new(None),
             rng: Mutex::new(SplitMix64::new(rng.next_u64())),
             store: Mutex::new(Store::default()),

@@ -66,7 +66,10 @@ impl Simulation {
         self.attacks += 1;
         let attacking = SplitMix64::new(self.seed.value() ^ HOSTILE ^ self.attacks);
         let placing = self.placing.as_ref();
-        let executing = execute_all(&self.runs, plans, &self.name, placing, scenario);
+        // Boxed: two pipelines' runs make the attempt's future larger than clippy allows.
+        let executing = Box::pin(execute_all(
+            &self.runs, plans, &self.name, placing, scenario,
+        ));
         let hostile = placing
             .and_then(Placing::networked)
             .filter(|_| self.world.workload.features.hostile);
@@ -137,26 +140,11 @@ impl Simulation {
         let plans: Vec<PipelinePlan> = (0..workload.pipelines)
             .map(|pipeline| plan(workload, &self.relaxed, pipeline, phase).with_until(until))
             .collect();
+        let calls = self.world.calls();
         let executed = self.measured(&plans, scenario, clean, network, phase).await;
-        for (pipeline, executed) in executed.iter().enumerate() {
-            self.started[phase][pipeline] += executed.started;
-        }
-        self.ledger.ended(phase, scenario, &executed, &self.world);
-        self.held_to_plans(scenario, &executed);
+        self.noted((phase, scenario), &executed, calls);
+        refused_as_predicted(&plans, &executed, &prediction, (seed, phase));
         let mut failures = Vec::new();
-        for (plan, executed) in plans.iter().zip(&executed) {
-            let refused = plan
-                .streams()
-                .iter()
-                .find(|stream| prediction.must.contains(&stream.name().to_string()));
-            assert!(
-                !(executed.succeeded && refused.is_some()),
-                "seed {seed}: phase {phase}: a run succeeded, though every run of {:?} must meet \
-                 one of {:?}",
-                refused.map(StreamPlan::name),
-                prediction.may
-            );
-        }
         let succeeded = executed.iter().map(|executed| executed.succeeded).collect();
         for executed in executed {
             failures.extend(executed.failures);
@@ -188,6 +176,18 @@ impl Simulation {
             stopped: answer == Answer::Stopped,
             mended: answer.mended(),
         }
+    }
+
+    /// Notes what the runs of `scenario` in `phase`, which ended as `executed` from the
+    /// connectors' call `calls` on, started, and what they left in the ledger, and holds their
+    /// reads to their plans.
+    fn noted(&mut self, (phase, scenario): (usize, Scenario), executed: &[Executed], calls: u64) {
+        for (pipeline, executed) in executed.iter().enumerate() {
+            self.started[phase][pipeline] += executed.started;
+        }
+        self.ledger.ended(phase, scenario, executed, &self.world);
+        self.ledger.called(executed, self.world.calls() - calls);
+        self.held_to_plans(scenario, executed);
     }
 
     /// Whether what the reads of runs of `scenario` reading `until` meet is known exactly: plain
@@ -254,6 +254,29 @@ impl Answer {
             Self::Mended(pipeline) => Some(pipeline),
             Self::Relaxed | Self::Stopped => None,
         }
+    }
+}
+
+/// Checks that no run of `plans`, which ended as `executed`, succeeded where `prediction` says
+/// every run of one of its streams must meet a refusal.
+fn refused_as_predicted(
+    plans: &[PipelinePlan],
+    executed: &[Executed],
+    prediction: &refusals::Prediction,
+    (seed, phase): (Seed, usize),
+) {
+    for (plan, executed) in plans.iter().zip(executed) {
+        let refused = plan
+            .streams()
+            .iter()
+            .find(|stream| prediction.must.contains(&stream.name().to_string()));
+        assert!(
+            !(executed.succeeded && refused.is_some()),
+            "seed {seed}: phase {phase}: a run succeeded, though every run of {:?} must meet one \
+             of {:?}",
+            refused.map(StreamPlan::name),
+            prediction.may
+        );
     }
 }
 

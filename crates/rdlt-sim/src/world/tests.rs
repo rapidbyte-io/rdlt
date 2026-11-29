@@ -6,7 +6,7 @@ use std::time::Duration;
 use rdlt_connector::{ConnectorErrorKind, IdentifierChars};
 
 use super::pushes::{Largest, Pushes};
-use super::{FaultPoint, World, capabilities};
+use super::{Disruption, FaultPoint, World, capabilities};
 use crate::rng::SplitMix64;
 use crate::seed::{Seed, run};
 use crate::swarm::Features;
@@ -175,6 +175,41 @@ fn a_point_a_test_names_hangs_every_call_there_faults_on_or_off() {
     world.hang_at(FaultPoint::Write);
     assert_eq!(hung(&world, FaultPoint::Write, false, 10), 10);
     assert_eq!(hung(&world, FaultPoint::Flush, false, 10), 0);
+    drop(registered);
+}
+
+#[test]
+fn a_disruption_lands_at_a_call_drawn_among_the_next_and_a_crash_holds_that_call() {
+    let registered = World::register("landings", &mut SplitMix64::new(3));
+    let world = Arc::clone(registered.world());
+    let (landed_at, held) = run(Seed::new(3), move |_| async move {
+        let mut landed_at = Vec::new();
+        for _ in 0..1000 {
+            // A stop lets the call it lands at go on.
+            let landed = world.arm(Disruption::Stop, 10);
+            let mut calls = 0;
+            while !landed.is_cancelled() && calls <= 10 {
+                world.hang(FaultPoint::Write).await;
+                calls += 1;
+            }
+            landed_at.push(calls);
+        }
+        let landed = world.arm(Disruption::Crash, 1);
+        let call = world.hang(FaultPoint::CommitAfter);
+        let held = tokio::time::timeout(Duration::from_millis(1), call).await;
+        // What a scenario armed and never landed lands nowhere after it.
+        world.arm(Disruption::Crash, 1);
+        world.disarm();
+        let after = tokio::time::timeout(Duration::from_millis(1), world.hang(FaultPoint::Open));
+        (
+            landed_at,
+            held.is_err() && landed.is_cancelled() && after.await.is_ok(),
+        )
+    });
+    // Never before the run's first call, at any of the ten, each among the draws.
+    let at: BTreeSet<usize> = landed_at.iter().copied().collect();
+    assert_eq!(at, (1..=10).collect::<BTreeSet<usize>>(), "{landed_at:?}");
+    assert!(held, "a crash let the call it landed at go on");
     drop(registered);
 }
 
