@@ -288,6 +288,7 @@ pub(crate) mod bubblewrap {
             "writes": write.join("made"),
             "connects": [address, true],
             "absent": [granted.path().join("other")],
+            "only_its_descriptors": true,
         });
         let source = granting
             .source(&granted_ref, &reaching)
@@ -389,7 +390,6 @@ pub(crate) mod bubblewrap {
             "rows": 400,
             "crash_once_at": 250,
             "marker": kept.path().join("crashed"),
-            "only_its_descriptors": true,
         });
         let source = local
             .writable(kept.path())
