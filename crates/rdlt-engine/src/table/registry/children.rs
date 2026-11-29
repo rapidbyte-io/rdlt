@@ -43,6 +43,33 @@ impl Tables {
         if let Some(index) = self.children.lock().get(&key) {
             return Ok(*index);
         }
+        let index = self.new_child(root, path)?;
+        self.create_generation(index).await?;
+        self.children.lock().insert(key, index);
+        Ok(index)
+    }
+
+    /// The child table at `path` below the table `root`, added as [`Tables::child`] adds it but
+    /// for its replace generation: planning adds its tables before any changes, and creates the
+    /// generation of each once none refuses.
+    pub(crate) async fn planned_child(
+        &self,
+        root: usize,
+        path: &[Arc<str>],
+    ) -> Result<usize, Error> {
+        let key = (root, path.to_vec());
+        let _adding = self.adding.lock().await;
+        if let Some(index) = self.children.lock().get(&key) {
+            return Ok(*index);
+        }
+        let index = self.new_child(root, path)?;
+        self.children.lock().insert(key, index);
+        Ok(index)
+    }
+
+    /// Adds the child table at `path` below the table `root`, at its committed schema, if the
+    /// stream may have another; returns its index.
+    fn new_child(&self, root: usize, path: &[Arc<str>]) -> Result<usize, Error> {
         let parent = self.resolver(root);
         let root_view = self.view(root);
         let base = &root_view.table;
@@ -75,10 +102,7 @@ impl Tables {
             generation: base.generation,
             merge: None,
         };
-        let index = self.add(resolver, &table, model)?;
-        self.create_generation(index).await?;
-        self.children.lock().insert(key, index);
-        Ok(index)
+        self.add(resolver, &table, model)
     }
 
     /// Admits a child table state does not record below the table `root`, of `stream`, if the
