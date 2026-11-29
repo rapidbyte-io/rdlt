@@ -1505,6 +1505,52 @@ async fn a_declared_schema_gaining_an_array_follows_the_policy_once_its_table_ex
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_replace_streams_declared_array_its_state_records_is_prepared_once_a_run() {
+    let list = LogicalType::List(Box::new(RdltField::new("item", LogicalType::Int64, true)));
+    let declared = TableSchema::new(vec![
+        RdltField::new("id", LogicalType::Int64, false),
+        RdltField::new("items", list, true),
+    ])
+    .unwrap();
+    let store = "declared_replaced";
+    for push in [r#"{"id":1,"items":[1,2]}"#, r#"{"id":2,"items":[3]}"#] {
+        let source = BatchStream::json("events", &[push]).declared(declared.clone());
+        let plan = normalized("events").write(WriteMode::Replace);
+        succeeded(&load(store, vec![source], vec![plan]).await);
+    }
+    assert_eq!(published_json(store, "events"), [json!({"id": 2})]);
+    assert_eq!(
+        published_json(store, "events__items"),
+        [json!({"value": 3})]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_declared_array_its_state_records_takes_the_columns_its_declaration_gains() {
+    let items = |fields: Vec<RdltField>| {
+        let item = LogicalType::Struct(Fields::new(fields).expect("distinct fields"));
+        LogicalType::List(Box::new(RdltField::new("item", item, true)))
+    };
+    let declared = |fields: Vec<RdltField>| {
+        TableSchema::new(vec![
+            RdltField::new("id", LogicalType::Int64, false),
+            RdltField::new("items", items(fields), true),
+        ])
+        .expect("a valid schema")
+    };
+    let sku = || RdltField::new("sku", LogicalType::Utf8, true);
+    let qty = || RdltField::new("qty", LogicalType::Int64, true);
+    let store = "declared_child_gains";
+    let push = r#"{"id":1,"items":[{"sku":"a"}]}"#;
+    for fields in [vec![sku()], vec![sku(), qty()]] {
+        let source = BatchStream::json("events", &[push]).declared(declared(fields));
+        succeeded(&load(store, vec![source], vec![normalized("events")]).await);
+    }
+    let columns = schema(store, "events__items").expect("the child table exists");
+    assert!(columns.field("qty").is_some(), "{columns:?}");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_discarded_array_counts_under_the_table_that_would_hold_it_by_its_path_below() {
     let plan = || {
         stream("events").schema(

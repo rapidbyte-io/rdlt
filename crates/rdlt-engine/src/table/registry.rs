@@ -316,6 +316,14 @@ impl Tables {
         Ok(plan)
     }
 
+    /// Resolves the schema changes `incoming` needs of `table` without applying any, so its
+    /// policy's refusal of them comes before anything changes.
+    pub(crate) fn resolves(&self, table: usize, incoming: &Incoming) -> Result<(), Error> {
+        let view = self.view(table);
+        self.resolver(table).resolve(&view.model, incoming)?;
+        Ok(())
+    }
+
     /// How columns of `incoming` fit `table`, after applying the schema changes they need.
     ///
     /// Batches that fit need no lock. A change is worked out again under the table's lock against

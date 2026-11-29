@@ -1175,7 +1175,7 @@ async fn no_stream_is_planned_in_a_run_a_stream_s_check_refuses() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_later_streams_refusal_wins_over_an_earlier_ones_failed_plan() {
+async fn a_later_streams_check_refuses_the_run_before_an_earlier_stream_is_planned() {
     let mut script = Script::new(vec![
         ScriptStream::new("first", 1, 5, 5),
         ScriptStream::new("refused", 1, 5, 5),

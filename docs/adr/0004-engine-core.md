@@ -145,17 +145,22 @@ a run reports and tells must show what it did without changing what it does.
     before any table is prepared, the run fails, in this order, on: the partitions the streams read
     at once past their limit; the first read in plan order refused as configured, or whose plan
     failed with an error no retry mends, which is any its source answers but a transient or
-    rate-limited one, and the engine's refusal of a plan (`plan_invalid`, `phase_unexpected`); and
-    the first load in plan order its table's record refuses (`table_key_mismatch` and the other
-    mismatches of how a table sequences and matches its rows).
-  - Two failures come once tables are prepared. A plan its source fails transiently, or whose wait
-    the engine ends (`deadline_exceeded`), fails the attempt once the tables of the streams before
-    it, and its own, are prepared: the retry prepares the same tables, so the order is decided, not
-    owed. A refusal met as a stream's table is prepared (a declared schema its policy refuses,
-    `schema_frozen` or `schema_change_unsupported`; a child table past its limit,
-    `child_tables_exceeded`; a key column naming refuses) comes once the tables of the streams
-    before it are prepared. That is not yet closed: closing it resolves every declared schema before
-    any table changes.
+    rate-limited one, and the engine's refusal of a plan (`plan_invalid`, `phase_unexpected`); the
+    first load in plan order its table's record refuses (`table_key_mismatch` and the other
+    mismatches of how a table sequences and matches its rows); and the first stream in plan order
+    whose table, or a change preparing it makes, is refused. Every stream's table is added and
+    every change its declared schema makes, of its table and its child tables, resolved before
+    any is applied, so a key column naming refuses, a declared schema its policy or the
+    destination's capabilities refuse (`schema_frozen`, `schema_change_unsupported`), and a child
+    table or a column past its limit (`child_tables_exceeded`, `table_columns_exceeded`) change no
+    table.
+  - Two kinds of failure come once the tables of the streams before it are prepared. A plan its
+    source fails transiently or rate-limited, or whose wait the engine ends (`deadline_exceeded`),
+    fails the attempt once its own table is prepared too: the retry prepares the same tables, so
+    the order is decided, not owed. And what the destination answers as it applies a change is
+    known only once the change is sent: its own failures, and its refusal of a widening it
+    declares, after which the column takes a variant, or the change is refused
+    `schema_change_unsupported` where the destination cannot add one.
   - Without this a cycle begun in one mode and resumed in another loses rows: `replace` resumed as
     `append` or `merge` leaves the rows it committed in a generation nothing completes, and
     `append` or `merge` resumed as `replace` swaps in a generation missing them. `specs/cycles.qnt`
