@@ -104,17 +104,23 @@ async fn process_placement_refuses_an_endpoint_and_an_isolation_it_does_not_give
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_raw_wire_spawns_only_a_binary_of_the_digest_its_reference_requires() {
-    let dir = tempfile::tempdir().expect("a temporary directory");
-    let pid_file = dir.path().join("pid");
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let spawned = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&spawned);
+    let local = local().on_spawn(move |_| {
+        counted.fetch_add(1, Ordering::SeqCst);
+    });
     let pinned = scripted().digest(Digest([0; 32]));
-    let wired = local().wire(&pinned).await;
+    let wired = local.wire(&pinned).await;
     assert!(
         matches!(wired, Err(ProviderError::DigestMismatch { .. })),
         "{wired:?}"
     );
     assert_eq!(wired.expect_err("refused").code(), "digest_mismatch");
-    // Nothing ran: a connector that had would have a process to list.
-    assert!(rdlt_host::spawned().is_empty() && !pid_file.exists());
+    // Nothing ran, not even a moment before it was compared and killed.
+    assert_eq!(spawned.load(Ordering::SeqCst), 0, "a connector was spawned");
 }
 
 #[cfg(not(target_os = "linux"))]
