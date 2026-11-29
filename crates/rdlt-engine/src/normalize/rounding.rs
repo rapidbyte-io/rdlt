@@ -10,8 +10,8 @@ use std::sync::Arc;
 use arrow_array::cast::AsArray;
 use arrow_array::{Array, RecordBatch};
 use arrow_buffer::{ArrowNativeType, NullBuffer};
-use arrow_schema::{DataType, FieldRef};
-use rdlt_connector::{ColumnPath, Field, LogicalType, SchemaError, TableSchema};
+use arrow_schema::{DataType, FieldRef, Fields};
+use rdlt_connector::{ColumnPath, Field, LogicalType, SchemaError, TableSchema, TypeError};
 
 use super::placement::{Container, Placement, placement};
 use super::{Shape, VALUE};
@@ -28,7 +28,8 @@ pub(crate) type Rounding = BTreeMap<Vec<Arc<str>>, BTreeSet<ColumnPath>>;
 /// # Errors
 ///
 /// Where a column normalizing puts in a table has no table schema: its type has no logical type,
-/// or it nests deeper than a table's columns may.
+/// or it nests deeper than a table's columns may; and where two fields of a batch or of an object
+/// share a name, whose columns, or arrays' child tables, would be one.
 pub(crate) fn judge(
     batches: &[RecordBatch],
     shape: &Shape,
@@ -43,6 +44,7 @@ pub(crate) fn judge(
     for batch in batches {
         let rows = Rows::All(batch.num_rows());
         let schema = batch.schema();
+        distinct(schema.fields())?;
         for (field, column) in schema.fields().iter().zip(batch.columns()) {
             let path = vec![Arc::from(field.name().as_str())];
             if shape.whole.contains(field.name().as_str()) {
@@ -106,6 +108,9 @@ impl Walk<'_> {
         ) {
             Placement::Fields => {
                 let object = array.as_struct();
+                if !self.checked {
+                    distinct(object.fields())?;
+                }
                 let valid = valid(rows, object.nulls());
                 for (inner, values) in object.fields().iter().zip(object.columns()) {
                     let mut inner_path = path.clone();
@@ -218,6 +223,9 @@ impl Walk<'_> {
         ) {
             Placement::Fields => {
                 let object = values.as_struct();
+                if !self.checked {
+                    distinct(object.fields())?;
+                }
                 let valid = valid(rows, object.nulls());
                 for (field, column) in object.fields().iter().zip(object.columns()) {
                     let path = vec![Arc::from(field.name().as_str())];
@@ -275,6 +283,18 @@ impl Viewed<'_> {
         }
         Ok(())
     }
+}
+
+/// Refuses `fields`, a batch's or an object's, where two share a name.
+fn distinct(fields: &Fields) -> Result<(), SchemaError> {
+    let mut names = BTreeSet::new();
+    for field in fields {
+        if !names.insert(field.name().as_str()) {
+            let name = field.name().clone();
+            return Err(SchemaError::Type(TypeError::DuplicateField { name }));
+        }
+    }
+    Ok(())
 }
 
 /// Whether an array of `data_type` holds 64-bit integers, in any encoding.

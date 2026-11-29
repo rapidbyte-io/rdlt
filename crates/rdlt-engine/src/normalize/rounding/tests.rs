@@ -11,7 +11,7 @@ use arrow_array::{
 use arrow_buffer::{NullBuffer, OffsetBuffer, ScalarBuffer};
 use arrow_schema::{DataType, Field, FieldRef, Fields, Schema, UnionFields};
 use proptest::prelude::*;
-use rdlt_connector::{SchemaError, TableSchema};
+use rdlt_connector::{SchemaError, TableSchema, TypeError};
 
 use super::{Rounding, judge};
 use crate::normalize::encodings::{batch, wrapped};
@@ -458,6 +458,42 @@ fn a_column_with_no_logical_type_is_refused_wherever_normalizing_puts_it() {
         assert!(
             matches!(refused, Err(SchemaError::Unsupported(_))),
             "{refused:?}"
+        );
+    }
+}
+
+#[test]
+fn two_fields_of_one_name_are_refused_wherever_normalizing_puts_them() {
+    let ints = || list(integers(vec![1, 2]), vec![0, 1, 2], None);
+    let twice = |values: ArrayRef| {
+        let field = Field::new("a", values.data_type().clone(), true);
+        let fields = Fields::from(vec![field.clone(), field]);
+        let values = vec![Arc::clone(&values), values];
+        Arc::new(StructArray::try_new(fields, values, None).unwrap()) as ArrayRef
+    };
+    let cases: Vec<Vec<(&str, ArrayRef)>> = vec![
+        // Two arrays, whose rows would share one child table.
+        vec![("a", ints()), ("a", ints())],
+        // Two arrays of one object, and two of an array's objects.
+        vec![("o", twice(ints()))],
+        vec![("o", list(twice(ints()), vec![0, 1, 2], None))],
+        // Two values.
+        vec![("a", integers(vec![1, 2])), ("a", integers(vec![3, 4]))],
+    ];
+    for columns in cases {
+        let batch = RecordBatch::try_from_iter(columns).unwrap();
+        let refused = judge(
+            std::slice::from_ref(&batch),
+            &shape(8),
+            &mut Rounding::new(),
+        );
+        assert!(
+            matches!(
+                refused,
+                Err(SchemaError::Type(TypeError::DuplicateField { .. }))
+            ),
+            "{:?}: {refused:?}",
+            batch.schema()
         );
     }
 }
