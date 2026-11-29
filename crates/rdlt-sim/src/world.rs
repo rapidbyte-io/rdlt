@@ -42,6 +42,9 @@ pub use told::Told;
 #[cfg(test)]
 pub(crate) use told::{FORMS, quoting};
 
+/// What the message of a panic the world injects into a connector's call begins with.
+pub(crate) const INJECTED_PANIC: &str = "injected panic at";
+
 /// Where a connector can fail, and how often, in failures per thousand calls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FaultPoint {
@@ -438,7 +441,7 @@ impl World {
         let fault = match rng.below(20) {
             0 => {
                 drop(rng);
-                panic!("injected panic at {point:?}");
+                panic!("{INJECTED_PANIC} {point:?}");
             }
             1 | 2 => ConnectorError::new(ConnectorErrorKind::Data, message),
             3..=7 => {

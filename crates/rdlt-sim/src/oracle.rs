@@ -45,7 +45,7 @@ use crate::seed::{Seed, run, run_threaded};
 use crate::swarm::Features;
 use crate::workload::{PHASES, Relaxed, Row};
 use crate::world::World;
-use attempts::{PIPELINES, kept_to_the_protocol, plan};
+use attempts::{PIPELINES, faulted, kept_to_the_protocol, plan};
 pub use changes::check_changes;
 use churn::{Swapping, swapping};
 use config::{config, endless, growth, pressed, waited};

@@ -4,8 +4,10 @@ use rdlt_connector::wire::INVALID_MESSAGE;
 use rdlt_engine::{Code, ErrorKind, Origin, codes};
 use rdlt_host::CONNECTOR_LOST;
 
-use super::{Failure, refused, unexplained, violation};
+use super::{Disrupted, Failure, refused, unexplained, unfaulted, violation};
 use crate::oracle::refusals::Prediction;
+use crate::oracle::scenario::Scenario;
+use crate::world::INJECTED_PANIC;
 
 /// A failure of `stream` the engine found, of `kind` and coded `code`.
 fn engine(kind: ErrorKind, code: Option<Code>, stream: &str) -> Failure {
@@ -100,4 +102,79 @@ fn a_run_that_breaks_the_wire_protocol_is_a_finding_whatever_the_faults() {
     let failures = [lost, broken, injected];
     let found = violation(&failures).map(|failure| failure.text.as_str());
     assert_eq!(found, Some(failures[1].text.as_str()));
+}
+
+#[test]
+fn a_run_with_faults_may_fail_only_with_what_a_fault_or_a_disruption_causes() {
+    let both = Disrupted {
+        stopped: true,
+        fenced: true,
+    };
+    let faulted = [
+        connector(ErrorKind::Destination, Origin::Destination, None, "s0"),
+        connector(
+            ErrorKind::Source,
+            Origin::Source,
+            Some(CONNECTOR_LOST),
+            "s0",
+        ),
+        engine(ErrorKind::Source, Some(codes::DEADLINE_EXCEEDED), "s0"),
+        engine(
+            ErrorKind::Memory,
+            Some(codes::MEMORY_BUDGET_WAIT_EXCEEDED),
+            "s0",
+        ),
+        engine(ErrorKind::Cancelled, None, "s0"),
+        connector(ErrorKind::Fenced, Origin::Destination, None, "s0"),
+        Failure {
+            text: format!("an attempt panicked: {INJECTED_PANIC} Open"),
+            ..engine(ErrorKind::Internal, None, "s0")
+        },
+        // A refusal is the model's to judge.
+        engine(ErrorKind::Config, Some(codes::CURSOR_MISSING), "s0"),
+    ];
+    assert!(unfaulted(&faulted, both).is_none());
+    for unfaulted_by_any in [
+        engine(ErrorKind::Config, Some(codes::PARTITIONS_TOO_FEW), "s1"),
+        engine(ErrorKind::Internal, None, "s1"),
+        engine(ErrorKind::Destination, Some(codes::RECEIPT_MISMATCH), "s1"),
+        engine(ErrorKind::Transform, None, "s1"),
+    ] {
+        let mut failures = faulted.to_vec();
+        failures.push(unfaulted_by_any);
+        let found = unfaulted(&failures, both).map(|failure| failure.text.as_str());
+        assert_eq!(found, Some(failures[faulted.len()].text.as_str()));
+    }
+}
+
+#[test]
+fn a_stop_or_a_fence_is_excused_only_where_the_scenario_stops_or_fences_the_runs() {
+    let stopped = engine(ErrorKind::Cancelled, None, "s0");
+    // A fence is a destination's error.
+    let fenced = connector(ErrorKind::Fenced, Origin::Destination, None, "s0");
+    let stop = Disrupted {
+        stopped: true,
+        fenced: false,
+    };
+    let race = Disrupted {
+        stopped: false,
+        fenced: true,
+    };
+    assert!(unfaulted(std::slice::from_ref(&stopped), stop).is_none());
+    assert!(unfaulted(std::slice::from_ref(&fenced), race).is_none());
+    // Neither a plain run's nor a stopped run's fence, nor a plain run's or a raced run's stop.
+    for (failure, disrupted) in [
+        (&stopped, Disrupted::default()),
+        (&stopped, race),
+        (&fenced, Disrupted::default()),
+        (&fenced, stop),
+    ] {
+        let found = unfaulted(std::slice::from_ref(failure), disrupted);
+        assert!(found.is_some(), "{failure:?} excused for {disrupted:?}");
+    }
+    // A plain run meets neither, but where a reset races it; a racing run fences it.
+    assert_eq!(Disrupted::of(Scenario::Plain, false), Disrupted::default());
+    assert_eq!(Disrupted::of(Scenario::Plain, true), race);
+    let concurrent = Scenario::Concurrent(std::time::Duration::ZERO);
+    assert_eq!(Disrupted::of(concurrent, false), race);
 }
