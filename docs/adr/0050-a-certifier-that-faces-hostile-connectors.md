@@ -111,7 +111,10 @@ falls short four ways:
     anything of it is launched, and a launch that fails gives the place back. A process joins
     each thread once its group has ended.
   - `rdlt_host::stop_spawned` stops every group, kills what is still stopping when its
-    patience ends, and waits to see it end. A host calls it before it exits, or holds
+    patience ends, and waits to see it end. It waits for connectors still being launched too,
+    which hold their places: each is killed as its group is listed, having been asked nothing
+    yet, and no launch takes a place while a stop is in progress. A process stops and spawns
+    again once the stop has returned. A host calls it before it exits, or holds
     `rdlt_host::StopsSpawned`, which does so when dropped, a panic's unwinding included.
     `rdlt certify` holds one from before it spawns anything: it stops what it spawned when
     its run completes, is cut at its timeout, panics on its main thread, or hears `SIGINT`,
@@ -125,7 +128,9 @@ falls short four ways:
       `SIGTERM`, and a member that ignores it is never killed;
     - a member that left the group, the leader excepted;
     - the members of a group whose leader something else reaped: they are reported, not
-      signalled.
+      signalled;
+    - a connector whose launch still holds its place once the stop has waited its patience and
+      the kill's six seconds: it has no group yet to name, and runs once it is listed.
 
     A sandboxed spawn with a process namespace of its own closes the first three.
 - **A certification is of one connector, and says which.** A target holds its connector, from

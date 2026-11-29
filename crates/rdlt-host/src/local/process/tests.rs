@@ -447,6 +447,38 @@ async fn a_launch_past_its_deadline_is_refused_and_what_it_starts_is_stopped() {
     assert_eq!(stopping.await.expect("it returns"), Ok(()));
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_waits_for_a_connector_still_launching_and_kills_it_as_it_starts() {
+    let directory = tempfile::tempdir().expect("a temporary directory");
+    // It ignores the stop's signal, and its grace outlasts the stop: only a kill ends it in time.
+    let mut launch = script(directory.path(), "trap '' TERM; exec sleep 300");
+    launch.grace = Duration::from_secs(300);
+    let launching = tokio::task::spawn_blocking(move || {
+        Process::launched(&launch, Redactions::new(), &SLOW).map(|(_, process)| process)
+    });
+    let mut reserved = false;
+    for _ in 0..400 {
+        if super::group::reserved() == 1 {
+            reserved = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(
+        reserved,
+        "the launch holds its place before anything of it starts"
+    );
+    let stopping = tokio::task::spawn_blocking(|| super::stop_spawned(Duration::ZERO));
+    assert_eq!(stopping.await.expect("it returns"), Ok(()));
+    let launched = launching.await.expect("the launch returns");
+    let left = super::spawned();
+    // Whatever is left is killed, so a failure leaves nothing running.
+    let cleared = tokio::task::spawn_blocking(|| super::stop_spawned(Duration::ZERO));
+    cleared.await.expect("it returns").ok();
+    drop(launched);
+    assert_eq!(left, Vec::<u32>::new(), "a connector outlived the stop");
+}
+
 #[test]
 fn a_launch_whose_runtime_has_shut_down_is_refused_not_raised() {
     let directory = tempfile::tempdir().expect("a temporary directory");
