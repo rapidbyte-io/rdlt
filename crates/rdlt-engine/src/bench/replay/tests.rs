@@ -7,8 +7,8 @@ use bytes::Bytes;
 use proptest::prelude::*;
 use rdlt_connector::testing::certify_source;
 use rdlt_connector::{
-    ConnectContext, ConnectorErrorKind, Partition, PartitionId, PipelineId, ReadMode, ReadRequest,
-    SourceEvent, StreamName, StreamState, partition_channel,
+    ConnectContext, ConnectorErrorKind, Partition, PartitionId, PipelineId, Push, ReadMode,
+    ReadRequest, SourceEvent, StreamName, StreamState, partition_channel,
 };
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
@@ -16,8 +16,8 @@ use serde_json::{Value, json};
 use super::{Replay, connect_replay, following};
 use crate::bench::runner::streams;
 use crate::bench::{
-    CHUNK_BYTES, Corpus, Replayed, ipc_sink, null_sink, register, replay, replay_config,
-    replay_factory, rows_pushed, shred, split_replay_config, stream_name,
+    CHUNK_BYTES, Corpus, Passthrough, Replayed, ipc_sink, logical_bytes, null_sink, register,
+    replay, replay_config, replay_factory, rows_pushed, shred, split_replay_config, stream_name,
 };
 use crate::env::{Env, InlineEnv};
 use crate::{Engine, EngineConfig, PipelinePlan, StreamPlan, SystemEnv};
@@ -559,4 +559,50 @@ async fn a_followed_replay_stopped_between_its_pushes_returns_at_once() {
         feed.recv().await.is_none(),
         "nothing is pushed once stopped"
     );
+}
+
+#[tokio::test]
+async fn a_made_replay_pushes_the_passthrough_batches_it_makes_as_it_pushes_them() {
+    let made = Replayed::Made {
+        rows: 10,
+        batches: 3,
+    };
+    assert_eq!(made.pushes(), 3);
+    register("made-pushes", Arc::new(made));
+    let source = replay_factory()
+        .connect(replay_config("made-pushes"), ConnectContext::new())
+        .await
+        .unwrap();
+    let (sink, mut feed) = partition_channel(NonZeroUsize::new(64).unwrap());
+    let request = ReadRequest::new(stream_name(0), Partition::single(), None);
+    source.read(request, sink).await.unwrap();
+    let mut pushed = Vec::new();
+    while let Some(event) = feed.recv().await {
+        if let SourceEvent::Push(Push::Arrow(batch)) = event {
+            pushed.push(batch);
+        }
+    }
+    assert_eq!(pushed, Passthrough::run_of(3, 10));
+}
+
+#[test]
+fn a_replay_counts_the_bytes_it_pushes() {
+    let made = Passthrough::run_of(3, 10);
+    let bytes = logical_bytes(&made);
+    let replays = [
+        Replayed::Made {
+            rows: 10,
+            batches: 3,
+        },
+        Replayed::Batches(made),
+    ];
+    for replayed in &replays {
+        assert_eq!(replayed.bytes(), bytes, "{replayed:?}");
+    }
+    let pushes = vec![
+        Bytes::from_static(b"{\"id\":1}\n"),
+        Bytes::from_static(b"{}\n"),
+    ];
+    assert_eq!(Replayed::Json(pushes.clone()).bytes(), 12);
+    assert_eq!(Replayed::Rows(pushes).bytes(), 12);
 }

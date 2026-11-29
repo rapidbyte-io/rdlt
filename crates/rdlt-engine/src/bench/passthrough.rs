@@ -180,3 +180,56 @@ impl Passthrough {
         report
     }
 }
+
+/// The batches of a cell of the matrix written into its sink by the engine within a budget, from
+/// a source that makes each batch as it pushes it: what the engine holds of them is memory its
+/// run adds, not memory made before it, as a process's resident memory sees.
+#[derive(Debug)]
+pub struct MadePassthrough {
+    runner: Runner,
+    cell: Cell,
+}
+
+impl MadePassthrough {
+    /// The batches of `cell`, made as they are pushed, and a runtime of `cores`' workers and an
+    /// engine within `cores` and a budget of `memory` bytes to move them.
+    ///
+    /// # Errors
+    ///
+    /// When the compute pool's threads do not start.
+    ///
+    /// # Panics
+    ///
+    /// Panics where the runtime does not start.
+    pub fn try_new(cores: Cores, cell: Cell, memory: u64) -> Result<Self, ComputePoolError> {
+        let streams = streams(cell.streams);
+        Ok(Self {
+            runner: Runner::within(cores, "made", streams, cell.commit_rows(), memory)?,
+            cell,
+        })
+    }
+
+    /// Runs the engine from a source making the batches as it pushes them into the cell's sink;
+    /// its report.
+    ///
+    /// # Panics
+    ///
+    /// Panics where the run fails, or reports other rows than the batches hold.
+    pub fn report(&self) -> Report {
+        let cell = self.cell;
+        let made = Replayed::Made {
+            rows: cell.rows,
+            batches: cell.batches,
+        };
+        register("made", Arc::new(made));
+        let source = self
+            .runner
+            .block_on(connect_replay(cell.replay_config("made")));
+        let destination = self
+            .runner
+            .block_on(sink(cell.sinking, Passthrough::WRITERS));
+        let report = self.runner.load(source, destination);
+        assert_eq!(report.rows, u64::from(cell.rows) * u64::from(cell.batches));
+        report
+    }
+}

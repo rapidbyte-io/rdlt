@@ -8,11 +8,12 @@ What a run holds resident beyond its inputs, against the limit its budget gives 
   bench and runs each workload once for each core count and malloc setting, each in a process of
   its own.
 - **Workloads.** `passthrough` moves 64 batches of the passthrough workload (80,000 rows of ten
-  mixed columns, about 7 MB each) to the null sink. `normalized` loads 200,000 roots in pushes of
-  50,000 rows and normalizes them. `served` (`served --resident <cores>`) moves the same 64
-  batches, read from 16 partitions, an even share each, through a host that spawned both
-  connectors over a socket pair, as production runs them: the replay source makes its batches in
-  its own process, and the IPC sink, which declares one writer, writes them in its own.
+  mixed columns, about 7 MB each) to the IPC sink, from a source that makes each batch as it pushes
+  it, so what the engine holds of them is memory the run adds. `normalized` loads 200,000 roots in
+  pushes of 50,000 rows and normalizes them. `served` (`served --resident <cores>`) moves the same
+  64 batches, read from 16 partitions, an even share each, through a host that spawned both
+  connectors over a socket pair, as production runs them: the replay source makes its batches in its
+  own process, and the IPC sink, which declares one writer, writes them in its own.
 - **Budget.** 256 MiB for every run.
 - **Cores.** 2, 4 and `nproc`, 16 on this machine.
 - **Malloc.** Once with glibc's defaults, and once with the tunables a spawned connector gets,
@@ -38,16 +39,11 @@ What a run holds resident beyond its inputs, against the limit its budget gives 
 
 `just resident` on this change over `fbef9f4b`, 2026-10-24, one run of each line, not timed. Intel
 Core Ultra X7 358H, 16 CPUs, Linux 7.2.5, Rust 1.98.1. Growth ÷ peak_memory is not read for
-`served`, whose host holds its frames and transport beside the budget.
+`served`, whose host holds its frames and transport beside the budget. No `passthrough` line is
+recorded: its source makes each batch as it pushes it, and no run of that input is recorded yet.
 
 | Workload | Cores | Malloc | peak_memory | Growth | Limit | Growth ÷ limit | Growth ÷ peak_memory |
 |---|---|---|---|---|---|---|---|
-| passthrough | 2 | defaults | 86 MiB | 12 MiB | 355 MiB | 3.4 % | 14.0 % |
-| passthrough | 2 | tunables | 86 MiB | 10 MiB | 355 MiB | 2.8 % | 11.6 % |
-| passthrough | 4 | defaults | 79 MiB | 12 MiB | 359 MiB | 3.3 % | 15.2 % |
-| passthrough | 4 | tunables | 79 MiB | 10 MiB | 359 MiB | 2.8 % | 12.7 % |
-| passthrough | 16 | defaults | 86 MiB | 10 MiB | 395 MiB | 2.5 % | 11.6 % |
-| passthrough | 16 | tunables | 86 MiB | 11 MiB | 395 MiB | 2.8 % | 12.8 % |
 | normalized | 2 | defaults | 144 MiB | 19 MiB | 358 MiB | 5.3 % | 13.2 % |
 | normalized | 2 | tunables | 144 MiB | 22 MiB | 358 MiB | 6.1 % | 15.3 % |
 | normalized | 4 | defaults | 144 MiB | 20 MiB | 362 MiB | 5.5 % | 13.9 % |
@@ -72,7 +68,7 @@ The spawned connector processes' peaks, in the same runs:
 | 16 | defaults | 776 MiB | 54 MiB |
 | 16 | tunables | 833 MiB | 83 MiB |
 
-- **Every run's growth is within its limit**: in process from 2.5 % to 8.8 % of it, the largest
+- **Every run's growth is within its limit**: in process from 5.3 % to 8.8 % of it, the largest
   `normalized` on 16 cores with the tunables (35 MiB of 398 MiB); `served` from 41.6 % to 63.9 %,
   the largest on 16 cores with the tunables (359 MiB of 562 MiB).
 - **The served host holds 125 to 258 MiB beyond the budget its meter reached**, 49 % to 101 % of
@@ -86,7 +82,6 @@ The spawned connector processes' peaks, in the same runs:
   their last piece is, both within what they are charged. Against the merge base `41284517`, two
   rounds of each in-process line interleaved, base and branch alike: `normalized` grows 1 to 5
   MiB more without the tunables (15 to 20 against 19 to 23 MiB) and up to 8 MiB more with them
-  (16 to 32 against 21 to 34 MiB), at the same peak_memory, 144 MiB; `passthrough` is unchanged
-  (10 to 13 against 11 to 13 MiB). A unit's batches now go with the pieces cut from them, and the
-  served host grows 52 to 75 MiB less for it ([served.md](served.md), "A unit's batches freed as
-  their pieces go").
+  (16 to 32 against 21 to 34 MiB), at the same peak_memory, 144 MiB. A unit's batches now go with
+  the pieces cut from them, and the served host grows 52 to 75 MiB less for it
+  ([served.md](served.md), "A unit's batches freed as their pieces go").

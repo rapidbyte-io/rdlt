@@ -108,6 +108,7 @@ fn pushed(wide: &Wide) -> Vec<(BTreeSet<String>, usize)> {
                 (first.keys().cloned().collect(), rows)
             })
             .collect(),
+        Replayed::Made { .. } => panic!("a wide load replays the batches it was given"),
     }
 }
 

@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use rdlt_connector::ConnectContext;
 
-use super::Passthrough;
+use super::{MadePassthrough, Passthrough};
 use crate::Cores;
 use crate::bench::{
     Cadence, Cell, Replayed, null_sink, register, replay_config, replay_factory, written,
@@ -39,6 +39,20 @@ fn the_bare_loop_and_the_engine_each_move_every_row_on_every_run() {
     for _ in 0..2 {
         assert_eq!(passthrough.bare_loop(), 30);
         assert_eq!(passthrough.engine_run(), 30);
+    }
+}
+
+#[test]
+fn a_made_run_moves_every_row_it_makes_on_every_run() {
+    let cores = Cores::new(NonZeroUsize::new(2).unwrap());
+    let cell = Cell {
+        rows: 10,
+        batches: 3,
+        ..Cell::PAIRED
+    };
+    let made = MadePassthrough::try_new(cores, cell, 64 << 20).unwrap();
+    for _ in 0..2 {
+        assert_eq!(made.report().rows, 30);
     }
 }
 
