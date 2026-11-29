@@ -4,6 +4,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 use super::{Chain, Claim, Guarded, Lease, Leases, Opened, Program, Roots};
+use crate::limits::GRANTS;
 use crate::local::sandbox::{Access, SandboxError};
 
 fn dir(root: &Path, name: &str) -> PathBuf {
@@ -296,6 +297,42 @@ fn a_root_that_may_be_written_holds_nothing_that_decides_what_the_host_runs_or_k
         ..Asked::default()
     };
     drop(reading.running(&binary).taken(&leases).expect("read only"));
+}
+
+#[test]
+fn a_reference_asks_for_so_many_paths_and_no_more_before_any_is_opened() {
+    let root = tempfile::tempdir().expect("a temporary directory");
+    let leases = Leases::default();
+    // None of them is there: past the limit, none is opened to be found so.
+    let mut asked = Asked::under(root.path());
+    for index in 0..GRANTS {
+        asked = asked.reading(&root.path().join(format!("absent-{index}")));
+    }
+    assert_eq!(refused(&leases, &asked), "sandbox_grant");
+    let over = asked.writing(&root.path().join("one-more"));
+    let refused = over.taken(&leases).expect_err("one path too many");
+    assert_eq!(refused, SandboxError::TooMany { limit: GRANTS });
+    assert_eq!(refused.code(), "grant_too_many");
+}
+
+#[test]
+fn a_path_asked_for_again_is_held_once_and_one_both_read_and_written_as_written() {
+    let root = tempfile::tempdir().expect("a temporary directory");
+    let (read, written) = (dir(root.path(), "read"), dir(root.path(), "written"));
+    let held = Asked::under(root.path())
+        .reading(&read)
+        .reading(&written)
+        .reading(&read)
+        .writing(&written)
+        .writing(&written)
+        .taken(&Leases::default())
+        .expect("held");
+    let bound: Vec<(PathBuf, bool)> = held
+        .bound
+        .iter()
+        .map(|bound| (bound.at.clone(), bound.write))
+        .collect();
+    assert_eq!(bound, [(read, false), (written, true)]);
 }
 
 #[test]

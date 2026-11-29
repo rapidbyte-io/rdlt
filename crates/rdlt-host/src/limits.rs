@@ -1,4 +1,5 @@
-//! Limits on what a spawned connector's output costs its host.
+//! Limits on what a spawned connector costs its host: its output, its grants and the secrets of
+//! its configuration.
 
 use std::time::Duration;
 
@@ -29,6 +30,10 @@ pub const OUTPUT_BYTES_PER_SECOND: u64 = 1024 * 1024;
 
 /// How long the errors of a lost connector wait for its standard error to close.
 pub const LAST_WORDS: Duration = Duration::from_secs(1);
+
+/// Paths: bounds those one reference asks for its connector, read and written together, each held
+/// open by its placement.
+pub const GRANTS: usize = 64;
 
 /// References: bounds the secret references one configuration holds.
 pub const SECRET_REFERENCES: usize = 1024;

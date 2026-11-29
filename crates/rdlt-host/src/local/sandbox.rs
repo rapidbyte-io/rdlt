@@ -149,6 +149,12 @@ pub enum SandboxError {
         /// The path.
         path: PathBuf,
     },
+    /// A reference asks for more paths than a connector may be granted.
+    #[error("the reference asks for more than {limit} paths for its connector")]
+    TooMany {
+        /// Paths: how many one reference may ask for.
+        limit: usize,
+    },
     /// A path granted lies within no root its operator lets grants be made in: one to be
     /// written within no root that may be written.
     #[error("the granted path {} lies outside every path grants may be made in", path.display())]
@@ -228,6 +234,7 @@ impl SandboxError {
             Self::Unavailable { .. } => "sandbox_unavailable",
             Self::Failed { .. } => "sandbox_failed",
             Self::Grant { .. } => "sandbox_grant",
+            Self::TooMany { .. } => "grant_too_many",
             Self::Outside { .. } => "grant_outside",
             Self::Guarded { .. } => "grant_root_guarded",
             Self::Overlap { .. } => "grant_overlap",
