@@ -307,13 +307,15 @@ pub(crate) fn json(array: &ArrayRef, logical: &LogicalType) -> Result<ArrayRef, 
 }
 
 /// Each value of `array`, of `logical`, as text: UUIDs hyphenated, bytes in lower-case hex,
-/// nested values and JSON as JSON text, temporal values as the engine renders them, exactly, and
-/// anything else as Arrow renders it.
+/// nested values and JSON as JSON text, temporal values as the engine renders them, exactly, a
+/// 32-bit float as the 64-bit float it widens to, and anything else as Arrow renders it.
 pub(crate) fn text(array: &ArrayRef, logical: &LogicalType) -> Result<ArrayRef, ArrowError> {
     let array = &decoded(array)?;
     precise(array)?;
     match logical {
         LogicalType::Struct(_) | LogicalType::List(_) | LogicalType::Json => json(array, logical),
+        // Its column may widen to 64-bit floats in place, whose text its cells then read as.
+        LogicalType::Float32 => temporal::text(&cast(array, &DataType::Float64)?),
         LogicalType::Uuid | LogicalType::Binary => {
             let array = normalize(array, logical)?;
             let mut builder =

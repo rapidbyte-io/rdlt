@@ -50,7 +50,8 @@ quietly, or fail whole streams on one row:
   by the shortest text of the 64-bit float they are or widen to, so a widening changes no hash
   while two floats never share one. A Date64 is the day it is within. Hashes are stored, so
   recorded digests of every type and encoding hold the encoding. The engine writes a Float32
-  into JSON as the 64-bit float it widens to, so its text is that of the column it widens to.
+  into JSON, and as text where a destination stores it as text, as the 64-bit float it widens
+  to, so its text is that of the column it widens to.
 - **A history version is hashed by the values its table holds**, each data column converted to
   its logical type before it is lowered: JSON by the values it renders, decimals by their value,
   floats as above, however the destination stores them.
@@ -151,8 +152,9 @@ quietly, or fail whole streams on one row:
 
 ## Consequences
 
-- Stored ids, row hashes, the recorded identity vectors and the JSON text of Float32 values
-  change, once. Ids take 32 bytes, which the cost of metadata and lineage columns counts.
+- Stored ids, row hashes, the recorded identity vectors and the JSON text of Float32 values,
+  and their text where a destination stores them as text, change, once. Ids take 32 bytes,
+  which the cost of metadata and lineage columns counts.
 - Source columns named exactly as a metadata column fail a stream that loaded them before, which
   needs its source column renamed or its state reset.
 - A history destination, third parties' included, must begin versions no earlier than its key's
