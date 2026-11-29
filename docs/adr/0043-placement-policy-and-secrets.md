@@ -76,7 +76,19 @@ given. A host enforces that only where it closes each of these:
     grant. The placement keeps the descriptors, and bubblewrap binds them
     (`--bind-fd`, `--ro-bind-fd`) at the path the grant names, at every spawn of the
     placement: a link retargeted after the check, by a connector that may write where it
-    lies, changes nothing.
+    lies, changes nothing. Where a path is bound is a name all the same, which bubblewrap
+    resolves at each spawn a name at a time through what it bound before, following links and
+    then `..`: so no path a placement binds, the provider's reads and a directory connector's
+    tree among them, may be reached through another it binds (`grant_nested`). No step of the
+    walk to it, each name in turn with `..` taking the name before it, may lie strictly beneath
+    another path the placement binds. Whoever may write that path could otherwise lead the rest
+    of the walk to another place in the sandbox, over code the connector loads; paths are
+    granted side by side. A `..` itself is allowed: a path written `/data/s/sub/../out`, or an
+    operator's path, binds where its walk stays clear of every other. Nor may the walk go on
+    through a name the sandbox makes as a link (`Sandbox::links`), as bubblewrap makes `/lib`
+    where the host's `/usr` is merged: the link is followed where the walk does not see it, so
+    the placement is refused (`grant_linked`), naming the same path spelled through the link's
+    target, `/usr/lib/...`, to ask for instead.
   - **What placements hold is one registry for the process**, whichever provider placed them.
     A placement holds its grants, the provider's reads among them, and the programs it runs,
     the sandbox's launcher among them, from its placement until it is dropped and its last
@@ -286,6 +298,13 @@ Rejected:
   mounts it: a link retargeted between the two binds what was never checked. Resolving
   every link before the check and binding the resolved path narrows that and does not close
   it.
+- **Refusing only grants whose objects nest.** Where a grant is mounted is decided by its path,
+  not by what it names: a link placed in the outer directory before the placement leaves the
+  objects apart and the paths nested.
+- **Comparing only where each walk ends.** A path that steps into another and out by `..` is
+  resolved through a name inside it, a link its writer may place, wherever the path ends.
+- **Refusing every path that holds `..`.** It refuses an operator's own paths, and paths a
+  configuration writes as `/data/s/sub/../out`, whose walks pass through no other grant.
 - **Leases per provider, held until a handle drops.** Two providers in one host saw none of
   each other's grants, and a stopped connector kept writing through its grace while an
   overlapping grant was held.
@@ -314,6 +333,8 @@ Rejected:
 - An embedder states grants per reference, names the roots they may lie in and the directories
   it keeps its own files in, and gives its resolvers: no provider grants write access, and none
   resolves the host's environment or files by default.
+- A pipeline that reads a directory and writes one within it asks for paths side by side
+  instead.
 - A grant through a link binds what the link led to at placement for the placement's life;
   placing it again follows the link again.
 - A binary or interpreter with a second name is placed beside no write grant or write root

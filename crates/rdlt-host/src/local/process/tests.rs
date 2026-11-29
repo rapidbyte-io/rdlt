@@ -1,6 +1,6 @@
 use std::ffi::OsString;
 use std::os::fd::OwnedFd;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -150,6 +150,10 @@ impl Sandbox for Unasked {
     fn launcher(&self, _confined: &Confined<'_>) -> Result<Launcher, SandboxError> {
         panic!("a launcher was asked for");
     }
+
+    fn links(&self) -> Vec<(PathBuf, PathBuf)> {
+        Vec::new()
+    }
 }
 
 #[test]
@@ -207,6 +211,10 @@ impl Sandbox for Unavailable {
             path: "/nowhere".into(),
             said: String::new(),
         })
+    }
+
+    fn links(&self) -> Vec<(PathBuf, PathBuf)> {
+        Vec::new()
     }
 }
 

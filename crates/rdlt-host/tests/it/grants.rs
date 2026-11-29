@@ -136,6 +136,34 @@ mod confined {
     }
 
     #[tokio::test]
+    async fn a_grant_reached_through_a_link_the_sandbox_makes_is_refused() {
+        // Only a host whose `/usr` is merged has `/lib` as a link, which the sandbox makes too.
+        let Ok(target) = std::fs::read_link("/lib") else {
+            return;
+        };
+        let lib = Path::new("/").join(target);
+        let usr = lib.parent().expect("the directory the link leads into");
+        let elsewhere = tempfile::tempdir().expect("a temporary directory");
+        let alone = scripted_in(elsewhere.path());
+        let local = unlaunched().readable(usr);
+        let (reference, config) = (alone.read("/lib/../share"), serde_json::json!({}));
+        let refused = local
+            .source(&reference, &config)
+            .await
+            .err()
+            .expect("refused");
+        assert_eq!(refused.code(), "grant_linked");
+        let rdlt_host::ProviderError::Sandbox {
+            source: rdlt_host::SandboxError::Linked { instead, .. },
+            ..
+        } = refused
+        else {
+            panic!("{refused}");
+        };
+        assert_eq!(instead, lib.join("../share"));
+    }
+
+    #[tokio::test]
     async fn a_grant_to_write_what_every_connector_reads_is_refused() {
         let root = tempfile::tempdir().expect("a temporary directory");
         let read = dir(root.path(), "read");

@@ -33,10 +33,10 @@ Options:
           Runs local connectors with your own access, in no sandbox
 
       --writable <PATH>
-          A root a document may let its connectors write beneath
+          A root a document may let its connectors write beneath; `rdlt certify` grants each root to its connector, so give it roots side by side, none beneath another
 
       --readable <PATH>
-          A root a document may let its connectors read beneath
+          A root a document may let its connectors read beneath; `rdlt certify` grants each root to its connector, so give it roots side by side, none beneath another
 
       --allow-network
           Lets a document let its sandboxed connectors share this host's network, its loopback services included
@@ -115,10 +115,10 @@ Options:
           Runs local connectors with your own access, in no sandbox
 
       --writable <PATH>
-          A root a document may let its connectors write beneath
+          A root a document may let its connectors write beneath; `rdlt certify` grants each root to its connector, so give it roots side by side, none beneath another
 
       --readable <PATH>
-          A root a document may let its connectors read beneath
+          A root a document may let its connectors read beneath; `rdlt certify` grants each root to its connector, so give it roots side by side, none beneath another
 
       --allow-network
           Lets a document let its sandboxed connectors share this host's network, its loopback services included
@@ -190,10 +190,10 @@ Options:
           Runs local connectors with your own access, in no sandbox
 
       --writable <PATH>
-          A root a document may let its connectors write beneath
+          A root a document may let its connectors write beneath; `rdlt certify` grants each root to its connector, so give it roots side by side, none beneath another
 
       --readable <PATH>
-          A root a document may let its connectors read beneath
+          A root a document may let its connectors read beneath; `rdlt certify` grants each root to its connector, so give it roots side by side, none beneath another
 
       --allow-network
           Lets a document let its sandboxed connectors share this host's network, its loopback services included
@@ -265,10 +265,10 @@ Options:
           Runs local connectors with your own access, in no sandbox
 
       --writable <PATH>
-          A root a document may let its connectors write beneath
+          A root a document may let its connectors write beneath; `rdlt certify` grants each root to its connector, so give it roots side by side, none beneath another
 
       --readable <PATH>
-          A root a document may let its connectors read beneath
+          A root a document may let its connectors read beneath; `rdlt certify` grants each root to its connector, so give it roots side by side, none beneath another
 
       --allow-network
           Lets a document let its sandboxed connectors share this host's network, its loopback services included
@@ -342,10 +342,10 @@ Options:
           Runs local connectors with your own access, in no sandbox
 
       --writable <PATH>
-          A root a document may let its connectors write beneath
+          A root a document may let its connectors write beneath; `rdlt certify` grants each root to its connector, so give it roots side by side, none beneath another
 
       --readable <PATH>
-          A root a document may let its connectors read beneath
+          A root a document may let its connectors read beneath; `rdlt certify` grants each root to its connector, so give it roots side by side, none beneath another
 
       --allow-network
           Lets a document let its sandboxed connectors share this host's network, its loopback services included
@@ -417,10 +417,10 @@ Options:
           Runs local connectors with your own access, in no sandbox
 
       --writable <PATH>
-          A root a document may let its connectors write beneath
+          A root a document may let its connectors write beneath; `rdlt certify` grants each root to its connector, so give it roots side by side, none beneath another
 
       --readable <PATH>
-          A root a document may let its connectors read beneath
+          A root a document may let its connectors read beneath; `rdlt certify` grants each root to its connector, so give it roots side by side, none beneath another
 
       --allow-network
           Lets a document let its sandboxed connectors share this host's network, its loopback services included
@@ -494,10 +494,10 @@ Options:
           Runs local connectors with your own access, in no sandbox
 
       --writable <PATH>
-          A root a document may let its connectors write beneath
+          A root a document may let its connectors write beneath; `rdlt certify` grants each root to its connector, so give it roots side by side, none beneath another
 
       --readable <PATH>
-          A root a document may let its connectors read beneath
+          A root a document may let its connectors read beneath; `rdlt certify` grants each root to its connector, so give it roots side by side, none beneath another
 
       --allow-network
           Lets a document let its sandboxed connectors share this host's network, its loopback services included
@@ -574,10 +574,10 @@ Options:
           Runs local connectors with your own access, in no sandbox
 
       --writable <PATH>
-          A root a document may let its connectors write beneath
+          A root a document may let its connectors write beneath; `rdlt certify` grants each root to its connector, so give it roots side by side, none beneath another
 
       --readable <PATH>
-          A root a document may let its connectors read beneath
+          A root a document may let its connectors read beneath; `rdlt certify` grants each root to its connector, so give it roots side by side, none beneath another
 
       --allow-network
           Lets a document let its sandboxed connectors share this host's network, its loopback services included
@@ -641,10 +641,10 @@ Options:
           Runs local connectors with your own access, in no sandbox
 
       --writable <PATH>
-          A root a document may let its connectors write beneath
+          A root a document may let its connectors write beneath; `rdlt certify` grants each root to its connector, so give it roots side by side, none beneath another
 
       --readable <PATH>
-          A root a document may let its connectors read beneath
+          A root a document may let its connectors read beneath; `rdlt certify` grants each root to its connector, so give it roots side by side, none beneath another
 
       --allow-network
           Lets a document let its sandboxed connectors share this host's network, its loopback services included
@@ -750,10 +750,10 @@ Options:
           Runs local connectors with your own access, in no sandbox
 
       --writable <PATH>
-          A root a document may let its connectors write beneath
+          A root a document may let its connectors write beneath; `rdlt certify` grants each root to its connector, so give it roots side by side, none beneath another
 
       --readable <PATH>
-          A root a document may let its connectors read beneath
+          A root a document may let its connectors read beneath; `rdlt certify` grants each root to its connector, so give it roots side by side, none beneath another
 
       --allow-network
           Lets a document let its sandboxed connectors share this host's network, its loopback services included
@@ -826,10 +826,10 @@ Options:
           Runs local connectors with your own access, in no sandbox
 
       --writable <PATH>
-          A root a document may let its connectors write beneath
+          A root a document may let its connectors write beneath; `rdlt certify` grants each root to its connector, so give it roots side by side, none beneath another
 
       --readable <PATH>
-          A root a document may let its connectors read beneath
+          A root a document may let its connectors read beneath; `rdlt certify` grants each root to its connector, so give it roots side by side, none beneath another
 
       --allow-network
           Lets a document let its sandboxed connectors share this host's network, its loopback services included
@@ -908,10 +908,10 @@ Options:
           Runs local connectors with your own access, in no sandbox
 
       --writable <PATH>
-          A root a document may let its connectors write beneath
+          A root a document may let its connectors write beneath; `rdlt certify` grants each root to its connector, so give it roots side by side, none beneath another
 
       --readable <PATH>
-          A root a document may let its connectors read beneath
+          A root a document may let its connectors read beneath; `rdlt certify` grants each root to its connector, so give it roots side by side, none beneath another
 
       --allow-network
           Lets a document let its sandboxed connectors share this host's network, its loopback services included
@@ -989,10 +989,10 @@ Options:
           Runs local connectors with your own access, in no sandbox
 
       --writable <PATH>
-          A root a document may let its connectors write beneath
+          A root a document may let its connectors write beneath; `rdlt certify` grants each root to its connector, so give it roots side by side, none beneath another
 
       --readable <PATH>
-          A root a document may let its connectors read beneath
+          A root a document may let its connectors read beneath; `rdlt certify` grants each root to its connector, so give it roots side by side, none beneath another
 
       --allow-network
           Lets a document let its sandboxed connectors share this host's network, its loopback services included
@@ -1062,10 +1062,10 @@ Options:
           Runs local connectors with your own access, in no sandbox
 
       --writable <PATH>
-          A root a document may let its connectors write beneath
+          A root a document may let its connectors write beneath; `rdlt certify` grants each root to its connector, so give it roots side by side, none beneath another
 
       --readable <PATH>
-          A root a document may let its connectors read beneath
+          A root a document may let its connectors read beneath; `rdlt certify` grants each root to its connector, so give it roots side by side, none beneath another
 
       --allow-network
           Lets a document let its sandboxed connectors share this host's network, its loopback services included
