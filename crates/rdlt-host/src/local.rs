@@ -56,6 +56,8 @@ pub struct Local {
     roots: Roots,
     /// Where the host keeps its own files.
     guarded_dirs: Vec<PathBuf>,
+    /// Files the host keeps that decide how it runs.
+    guarded_files: Vec<PathBuf>,
     /// What each placement of this process holds now.
     leases: Leases,
     dirs: Vec<PathBuf>,
@@ -77,6 +79,7 @@ impl Local {
             shared_reads: Vec::new(),
             roots: Roots::default(),
             guarded_dirs: Vec::new(),
+            guarded_files: Vec::new(),
             leases: Leases::process(),
             dirs: Vec::new(),
             grace: Duration::from_secs(10),
@@ -141,7 +144,8 @@ impl Local {
     /// connector's tree, a script's interpreter, the sandbox's launcher, the host's
     /// executable's directory, a directory
     /// the host keeps its own files in ([`guarded_dir`](Self::guarded_dir)), or one secrets
-    /// are read from.
+    /// are read from; nor while it holds a file the host keeps
+    /// ([`guarded_file`](Self::guarded_file)) or the directory it is named in.
     #[must_use]
     pub fn writable(mut self, root: impl Into<PathBuf>) -> Self {
         self.roots.write.push(root.into());
@@ -154,6 +158,15 @@ impl Local {
     #[must_use]
     pub fn guarded_dir(mut self, dir: impl Into<PathBuf>) -> Self {
         self.guarded_dirs.push(dir.into());
+        self
+    }
+
+    /// Names `file`, an absolute path, as a file the host keeps that decides how it runs, as its
+    /// configuration or its TLS key: no root a reference may write within may hold it, or the
+    /// directory it is named in.
+    #[must_use]
+    pub fn guarded_file(mut self, file: impl Into<PathBuf>) -> Self {
+        self.guarded_files.push(file.into());
         self
     }
 
@@ -417,8 +430,8 @@ impl Local {
     }
 
     /// What no root a reference may write within may hold: where connectors are found, the
-    /// host's executable is, the host keeps its own files, and secrets are read from; and what
-    /// confines a connector.
+    /// host's executable is, the host keeps its own files, and secrets are read from; what
+    /// confines a connector; and the files the host keeps.
     fn guarded(&self) -> Guarded {
         let mut directories = self.dirs.clone();
         let executable = std::env::current_exe().ok();
@@ -429,6 +442,7 @@ impl Local {
         Guarded {
             directories,
             files: files.unwrap_or_default(),
+            kept: self.guarded_files.clone(),
         }
     }
 

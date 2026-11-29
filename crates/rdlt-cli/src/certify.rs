@@ -630,10 +630,12 @@ fn local(args: &CertifyArgs, host: &HostArgs) -> Result<Local, Ended> {
         Local::sandboxed(sandbox)
     };
     // What the command line grants is where it lets grants be made, and where no secret
-    // directory it names may be written.
+    // directory it names, nor what the host keeps, may be written.
     let local = host.readable.iter().fold(local, Local::readable);
     let local = host.writable.iter().fold(local, Local::writable);
     let local = host.allow_files.iter().fold(local, Local::guarded_dir);
+    let kept = crate::host::kept();
+    let local = kept.into_iter().fold(local, Local::guarded_dir);
     Ok(args.env.iter().fold(local, Local::env_passthrough))
 }
 

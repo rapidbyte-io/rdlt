@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use super::{document, policy};
+use super::{document, hosted, policy};
 use crate::args::HostArgs;
 
 fn paths(given: &[&str]) -> Vec<PathBuf> {
@@ -98,4 +98,64 @@ async fn only_a_document_that_is_not_there_is_said_to_be_missing() {
     let code = host_file.report.as_ref().and_then(|report| report.code);
     assert_eq!(code.map(rdlt::Code::as_str), Some("document_unreadable"));
     assert!(!host_file.file_not_found, "{host_file:?}");
+}
+
+#[tokio::test]
+async fn no_root_may_hold_where_the_default_host_file_would_be_while_it_is_not_there() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let connectors = tempfile::tempdir().unwrap();
+    let binary = connectors.path().join("rdlt-connector-guarded");
+    std::fs::write(&binary, "#!/bin/sh\nexit 3\n").unwrap();
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().join(".config");
+    std::fs::create_dir(&config).unwrap();
+    // Trusted, so it is placed where there is no sandbox too: what is guarded holds all the same.
+    let args = HostArgs {
+        connectors: vec![connectors.path().to_owned()],
+        writable: vec![home.path().to_owned()],
+        trust_binaries: true,
+        ..HostArgs::default()
+    };
+    let host = hosted(&args, Some(&config)).await.unwrap();
+    let connector = rdlt::Connector::new("test.guarded");
+    let refused = host.spec(&connector, rdlt::Role::Source).await.unwrap_err();
+    assert_eq!(
+        refused.code().map(rdlt::Code::as_str),
+        Some("grant_root_guarded"),
+        "{refused:?}"
+    );
+}
+
+#[tokio::test]
+async fn no_root_may_hold_where_the_default_host_file_would_be_while_another_is_named() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let connectors = tempfile::tempdir().unwrap();
+    let binary = connectors.path().join("rdlt-connector-guarded");
+    std::fs::write(&binary, "#!/bin/sh\nexit 3\n").unwrap();
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let other = elsewhere.path().join("other.yaml");
+    std::fs::write(&other, "").unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().join(".config");
+    std::fs::create_dir_all(config.join("rdlt")).unwrap();
+    std::fs::write(config.join("rdlt/host.yaml"), "").unwrap();
+    let args = HostArgs {
+        file: Some(other),
+        connectors: vec![connectors.path().to_owned()],
+        writable: vec![home.path().to_owned()],
+        trust_binaries: true,
+        ..HostArgs::default()
+    };
+    let host = hosted(&args, Some(&config)).await.unwrap();
+    let connector = rdlt::Connector::new("test.guarded");
+    let refused = host.spec(&connector, rdlt::Role::Source).await.unwrap_err();
+    assert_eq!(
+        refused.code().map(rdlt::Code::as_str),
+        Some("grant_root_guarded"),
+        "{refused:?}"
+    );
 }

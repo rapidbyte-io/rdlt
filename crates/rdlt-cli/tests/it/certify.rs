@@ -1219,6 +1219,43 @@ async fn a_sandboxed_destination_writes_only_where_it_is_granted() {
     assert!(said.contains("cannot be sandboxed"), "{said}");
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_certified_connector_may_not_write_where_the_host_keeps_its_file() {
+    if let Err(unusable) = rdlt_host::Bubblewrap::new().usable() {
+        rdlt_testkit::process::without_sandbox(&unusable);
+        return;
+    }
+    // Copied, as cargo gives each example two names.
+    let elsewhere = tempfile::tempdir().expect("a temporary directory");
+    let binary = elsewhere.path().join("serve_reference");
+    std::fs::copy(example("serve_reference"), &binary).expect("the binary copies");
+    let binary = binary.to_str().expect("a UTF-8 path");
+    // A home whose host file is not there yet: a connector granted it could make one.
+    let home = tempfile::tempdir().expect("a temporary directory");
+    let config = home.path().join(".config");
+    std::fs::create_dir(&config).expect("a directory");
+    let config = config.to_str().expect("a UTF-8 path");
+    let writable = home.path().to_str().expect("a UTF-8 path");
+    let store = serde_json::json!({ "path": home.path().join("store.db") }).to_string();
+    let args = [
+        binary,
+        "--role",
+        "destination",
+        "--config-file",
+        "-",
+        "--output",
+        "json",
+        "--writable",
+        writable,
+    ];
+    let guarded = certify_given(&args, &store, &[("XDG_CONFIG_HOME", config)]).await;
+    assert_eq!(code(&guarded), Some(1));
+    let said = String::from_utf8_lossy(&guarded.stdout);
+    assert!(said.contains("cannot be sandboxed"), "{said}");
+    assert!(!home.path().join("store.db").exists());
+}
+
 #[tokio::test]
 async fn a_reference_to_a_secret_the_command_line_does_not_allow_is_refused_unread() {
     let binary = example("serve_reference");

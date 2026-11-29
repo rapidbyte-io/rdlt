@@ -855,6 +855,7 @@ pub fn rdlt::Host::compute_of(self, &rdlt::Host) -> Self
 pub fn rdlt::Host::connectors(self, impl core::convert::Into<std::path::PathBuf>) -> Self
 pub fn rdlt::Host::destination<C: rdlt_connector::destination::DestinationConnector>(self) -> Self
 pub fn rdlt::Host::destination_factory(self, alloc::sync::Arc<dyn rdlt_connector::destination::DestinationFactory>) -> Self
+pub fn rdlt::Host::guarded_dir(self, impl core::convert::Into<std::path::PathBuf>) -> Self
 pub fn rdlt::Host::new() -> Self
 pub fn rdlt::Host::readable(self, impl core::convert::Into<std::path::PathBuf>) -> Self
 pub fn rdlt::Host::remote(self, rdlt::Tls) -> Self

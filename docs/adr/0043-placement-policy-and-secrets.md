@@ -65,7 +65,11 @@ given. A host enforces that only where it closes each of these:
     reads from (`SecretResolver::directories`); and it may not hold a binary a placement runs,
     the directory that binary is in, a script's interpreter, or the sandbox's launcher, nor
     lie on the file system of a binary, interpreter or launcher with a second name
-    (`grant_root_guarded`). A directory not there yet is guarded by the nearest one above it
+    (`grant_root_guarded`). Nor may it hold a file the host keeps that decides how it runs, or
+    the directory that file is named in (`Local::guarded_file`), though it may lie beside it.
+    The facade names its host file, where it was read from one (`HostFile::from_path`), and
+    the three files of its TLS (`Host::remote`), and an embedder names its own directories
+    (`Host::guarded_dir`). A directory not there yet is guarded by the nearest one above it
     that is. `Local` has no step at which it is built, and a binary placed by path is known
     only at its placement, so the roots are checked at every placement, before anything is
     spawned.
@@ -307,6 +311,8 @@ Rejected:
   resolved through a name inside it, a link its writer may place, wherever the path ends.
 - **Refusing every path that holds `..`.** It refuses an operator's own paths, and paths a
   configuration writes as `/data/s/sub/../out`, whose walks pass through no other grant.
+- **Guarding the directory of the host file both ways.** A root beside the file, in the
+  directory it lies in, writes nothing the host keeps.
 - **Leases per provider, held until a handle drops.** Two providers in one host saw none of
   each other's grants, and a stopped connector kept writing through its grace while an
   overlapping grant was held.
@@ -333,8 +339,8 @@ Rejected:
   spawned again from the file it was placed from, a sandboxed one is refused until it is
   placed again.
 - An embedder states grants per reference, names the roots they may lie in and the directories
-  it keeps its own files in, and gives its resolvers: no provider grants write access, and none
-  resolves the host's environment or files by default.
+  and files it keeps its own state in, and gives its resolvers: no provider grants write access,
+  and none resolves the host's environment or files by default.
 - A pipeline that reads a directory and writes one within it asks for paths side by side
   instead.
 - A grant through a link binds what the link led to at placement for the placement's life;

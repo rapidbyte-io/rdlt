@@ -8,6 +8,8 @@ mod tls;
 
 use std::collections::BTreeMap;
 use std::fmt;
+#[cfg(feature = "local")]
+use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -78,6 +80,10 @@ struct LocalPolicy {
     writable: Vec<PathBuf>,
     readable: Vec<PathBuf>,
     always_readable: Vec<PathBuf>,
+    /// Directories the host keeps its own files in.
+    guarded_dirs: Vec<PathBuf>,
+    /// Files the host keeps that decide how it runs: its host file, its TLS files.
+    guarded_files: Vec<PathBuf>,
 }
 
 impl Default for Host {
@@ -149,6 +155,25 @@ impl Host {
         self
     }
 
+    /// Names `dir`, an absolute path, as a directory the host keeps its own files in, as its
+    /// state: no root a pipeline may let its connectors write beneath may hold it or lie within
+    /// it.
+    #[cfg(feature = "local")]
+    pub fn guarded_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.local.guarded_dirs.push(dir.into());
+        self
+    }
+
+    /// Names `file` as one the host keeps that decides how it runs: no root a pipeline may let
+    /// its connectors write beneath may hold it, or the directory it is named in.
+    #[cfg(feature = "local")]
+    pub(crate) fn guarded_file(mut self, file: &Path) -> Self {
+        // A relative path is the working directory's now, not wherever a placement is made.
+        let absolute = std::path::absolute(file).unwrap_or_else(|_| file.to_owned());
+        self.local.guarded_files.push(absolute);
+        self
+    }
+
     /// Runs this host's pipelines on `other`'s compute pool, the first run of either starting
     /// it: hosts that differ only in the code registered on them share one rather than each
     /// start their own.
@@ -186,9 +211,14 @@ impl Host {
         self
     }
 
-    /// Reaches connectors whose reference names an endpoint over mutual TLS, as `tls` says.
+    /// Reaches connectors whose reference names an endpoint over mutual TLS, as `tls` says: no
+    /// root a pipeline may let its connectors write beneath may hold its files.
     #[cfg(feature = "remote")]
     pub fn remote(mut self, tls: Tls) -> Self {
+        #[cfg(feature = "local")]
+        for file in tls.files() {
+            self = self.guarded_file(file);
+        }
         self.remote = Some(tls);
         self
     }
@@ -391,6 +421,12 @@ impl Host {
         }
         for path in &policy.always_readable {
             local = local.always_readable(path);
+        }
+        for dir in &policy.guarded_dirs {
+            local = local.guarded_dir(dir);
+        }
+        for file in &policy.guarded_files {
+            local = local.guarded_file(file);
         }
         local
             .options(admitting(config))

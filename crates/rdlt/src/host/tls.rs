@@ -62,6 +62,12 @@ impl Tls {
         })
     }
 
+    /// The files it reads: the certificate chain, the key and the CA bundle.
+    #[cfg(feature = "local")]
+    pub(crate) fn files(&self) -> [&Path; 3] {
+        [&self.identity.cert, &self.identity.key, &self.ca].map(PathBuf::as_path)
+    }
+
     /// The remote placement this identity and CA dial with.
     pub(crate) fn remote(&self) -> Remote {
         Remote::new(self.identity.clone(), self.ca.clone())
