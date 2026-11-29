@@ -219,8 +219,16 @@ async fn ended(round: u64) {
 }
 
 /// Fails unless round `round` loaded `rows` rows of store `store` once each, and its error, report
-/// and log hold no secret, the log showing that one was scrubbed.
-async fn landed(round: u64, rows: u64, store: &str, outcome: &RunOutcome, logged: &Logged) {
+/// and log hold no secret, the log showing that one was scrubbed and, where its source `flooded`
+/// its output, that the output was suppressed.
+async fn landed(
+    round: u64,
+    rows: u64,
+    store: &str,
+    outcome: &RunOutcome,
+    logged: &Logged,
+    flooded: bool,
+) {
     let error = outcome
         .error
         .as_ref()
@@ -241,10 +249,11 @@ async fn landed(round: u64, rows: u64, store: &str, outcome: &RunOutcome, logged
     clean(&format!("round {round}'s error"), &error, false);
     clean(&format!("round {round}'s report"), &report, false);
     // The drain logs what the source said as it connected a moment after the run may have ended.
-    clean(
-        &format!("round {round}'s log"),
-        &scrubbed(logged).await,
-        true,
+    let log = scrubbed(logged).await;
+    clean(&format!("round {round}'s log"), &log, true);
+    assert!(
+        !flooded || log.contains("output is suppressed"),
+        "round {round}: its source flooded its output, and the log says nothing of it"
     );
 }
 
@@ -273,8 +282,12 @@ async fn loading(round: u64, logged: &Logged) {
     if draws.below(2) == 0 {
         script["crash_once_at"] = serde_json::json!(draws.below(rows));
     }
-    if draws.below(4) == 0 {
-        script["stdout_bytes"] = serde_json::json!(64 * (256 + draws.below(1024)));
+    // A megabyte and more past the burst the host reads at once, so the read is held to the rate
+    // it reads at while it is killed and stalled.
+    let flooded = draws.below(4) == 0;
+    if flooded {
+        let bytes = (5 + draws.below(4)) << 20;
+        script["stdout_bytes_per_row"] = serde_json::json!(bytes.div_ceil(rows));
     }
     let kills = Kills::new();
     let local = local()
@@ -315,7 +328,7 @@ async fn loading(round: u64, logged: &Logged) {
             published_ids(&store).len(),
         )
     });
-    landed(round, rows, &store, &outcome, logged).await;
+    landed(round, rows, &store, &outcome, logged, flooded).await;
     ended(round).await;
 }
 

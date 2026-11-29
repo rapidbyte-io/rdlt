@@ -25,6 +25,10 @@ struct Script {
     /// Bytes its check writes to standard output first, with no line break.
     #[serde(default)]
     stdout_unbroken_bytes: usize,
+    /// Bytes a read writes to standard output before each row it sends, in lines of 64 and a last
+    /// shorter one: fewer than 64 make that one line alone.
+    #[serde(default)]
+    stdout_bytes_per_row: usize,
     /// A last word its check writes to standard error before it exits with status 3.
     crash: Option<String>,
     /// The row at which a read crashes, once: the first time, it creates `marker` and exits.
@@ -348,6 +352,15 @@ impl ReadStream<Scripted> for Rows {
             {
                 return Err(saying(said));
             }
+            let mut stdout = std::io::stdout();
+            let bytes = script.stdout_bytes_per_row;
+            for _ in 0..bytes / 64 {
+                writeln!(stdout, "{}", "r".repeat(63)).ok();
+            }
+            if !bytes.is_multiple_of(64) {
+                writeln!(stdout, "{}", "r".repeat(bytes % 64 - 1)).ok();
+            }
+            stdout.flush().ok();
             out.rows(&[serde_json::json!({ "id": next })]).await?;
             next += 1;
             if out.checkpoint_due() {
