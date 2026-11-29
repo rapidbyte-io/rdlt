@@ -7,6 +7,7 @@ use rdlt_connector::{Catalog, Destination, Source};
 use super::Engine;
 use crate::attempt::streams::checked;
 use crate::attempt::within_calls;
+use crate::compute::Pool;
 use crate::error::{Error, Side};
 use crate::naming::Naming;
 use crate::plan::PipelinePlan;
@@ -33,16 +34,19 @@ impl Engine {
         source: Arc<dyn Source>,
         destination: Arc<dyn Destination>,
     ) -> Result<Catalog, Error> {
-        let checking = |source, destination| checking(plan, source, destination);
+        let pool = Pool::new(Arc::clone(&self.env), Arc::default());
+        let checking = |source, destination| checking(plan, source, destination, &pool);
         self.guarded("check", source, destination, checking).await
     }
 }
 
-/// Checks as [`Engine::check`] says, a connector's panic unwinding out of it.
+/// Checks as [`Engine::check`] says, a connector's panic unwinding out of it, what each stream's
+/// transforms make of its declared schema planned on `pool`.
 async fn checking(
     plan: &PipelinePlan,
     source: Arc<dyn Source>,
     destination: Arc<dyn Destination>,
+    pool: &Pool,
 ) -> Result<Catalog, Error> {
     within_calls(source.as_ref(), destination.as_ref())?;
     source
@@ -60,7 +64,7 @@ async fn checking(
         .await
         .map_err(|error| Error::connector(Side::Source, "discovering the catalog", error))?;
     for stream in plan.streams() {
-        checked(capabilities, plan, stream, &catalog)?;
+        checked(capabilities, plan, stream, &catalog, pool).await?;
     }
     Ok(catalog)
 }

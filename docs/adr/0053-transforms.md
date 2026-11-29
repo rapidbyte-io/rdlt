@@ -34,7 +34,9 @@ determinism under simulation whatever the configuration says.
     key's, a change column's or the change time's name is not that column passed unchanged,
     `transform_invalid`: a document can name SQL, so SQL is held to the keys code is trusted to
     keep.
-  - A declared schema is fitted as the stage makes it.
+  - A declared schema is fitted as the stage makes it, which a run's start and `Engine::check`
+    plan on the compute pool, as a batch's schema is planned: a transform may take seconds to
+    plan, and no task of the runtime waits through it.
 - **Trust.** Declarative ops are data. The engine validates and bounds them, and they are safe
   in a tenant's document. A Rust transform is code: it runs in process, only as the embedder's
   own trusted code, and a document cannot name one.

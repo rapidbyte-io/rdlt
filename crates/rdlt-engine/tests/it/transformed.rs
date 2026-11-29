@@ -3,6 +3,7 @@
 //! a filter drops or a stream ignores, partial updates, and transforms that fail.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use arrow_array::cast::AsArray;
 use arrow_array::types::Int64Type;
@@ -23,7 +24,9 @@ use rdlt_engine::{
 
 use crate::support::destinations::limited;
 use crate::support::served::{Form, Served, ints, people, people_schema, source, texts};
-use crate::support::{commit_every, engine, memory, pipeline, published_ids, retrying, stream};
+use crate::support::{
+    commit_every, counting_engine, engine, memory, pipeline, published_ids, retrying, stream,
+};
 
 fn succeeded(outcome: &RunOutcome) {
     assert_eq!(
@@ -305,6 +308,59 @@ async fn a_declared_schema_is_fitted_as_the_transforms_make_it() {
     succeeded(&outcome);
     let columns = schema(name, "people").expect("the declared table exists before any row");
     assert!(columns.field("remark").is_some() && columns.field("note").is_none());
+}
+
+#[tokio::test]
+async fn what_the_transforms_make_of_a_declared_schema_is_planned_on_the_compute_pool() {
+    // No row is read, so no batch reaches the pool: the declared schema's planning alone does.
+    let mut jobs = Vec::new();
+    for (name, plan) in [
+        ("declared_on_pool_plain", stream("people")),
+        (
+            "declared_on_pool_renamed",
+            stream("people").transform(Op::rename([("note", "remark")])),
+        ),
+    ] {
+        let mut served = Served::new(Form::Arrow, Vec::new());
+        served.declared = Some(people_schema());
+        let (engine, counted) = counting_engine(commit_every(4));
+        let outcome = engine
+            .run(
+                pipeline(name, [plan]),
+                source(name, served).await,
+                memory(name).await,
+            )
+            .await;
+        succeeded(&outcome);
+        jobs.push(counted.load(Ordering::SeqCst));
+    }
+    assert_eq!(jobs[1], jobs[0] + 1, "{jobs:?}");
+}
+
+#[tokio::test]
+async fn a_check_plans_what_the_transforms_make_of_a_declared_schema_on_the_compute_pool() {
+    let mut jobs = Vec::new();
+    for (name, plan) in [
+        ("checked_on_pool_plain", stream("people")),
+        (
+            "checked_on_pool_renamed",
+            stream("people").transform(Op::rename([("note", "remark")])),
+        ),
+    ] {
+        let mut served = Served::new(Form::Arrow, Vec::new());
+        served.declared = Some(people_schema());
+        let (engine, counted) = counting_engine(commit_every(4));
+        engine
+            .check(
+                &pipeline(name, [plan]),
+                source(name, served).await,
+                memory(name).await,
+            )
+            .await
+            .expect("the pipeline checks");
+        jobs.push(counted.load(Ordering::SeqCst));
+    }
+    assert_eq!(jobs[1], jobs[0] + 1, "{jobs:?}");
 }
 
 #[tokio::test]
