@@ -1464,6 +1464,33 @@ fn floats_are_written_to_json_as_the_shortest_text_of_the_double_they_are() {
 }
 
 #[test]
+fn a_float_stored_as_text_is_written_as_the_double_it_widens_to() {
+    // A column of them may widen in place to doubles, whose text its cells are then read as.
+    let values = [
+        0.1_f32,
+        -1.5,
+        0.0,
+        -0.0,
+        16_777_216.0,
+        f32::MAX,
+        f32::MIN,
+        f32::MIN_POSITIVE,
+        f32::from_bits(1),
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+    ];
+    let singles: ArrayRef = Arc::new(Float32Array::from(values.to_vec()));
+    let doubles: ArrayRef = Arc::new(Float64Array::from(
+        values.iter().copied().map(f64::from).collect::<Vec<_>>(),
+    ));
+    let single = super::convert::text(&singles, &LogicalType::Float32).unwrap();
+    let double = super::convert::text(&doubles, &LogicalType::Float64).unwrap();
+    assert_eq!(single.to_data(), double.to_data());
+    assert_eq!(single.as_string::<i32>().value(0), "0.10000000149011612");
+}
+
+#[test]
 fn a_wall_clock_time_keeps_its_count_from_the_epoch_whatever_zone_shows_it() {
     use arrow_array::TimestampSecondArray;
     use rdlt_connector::TimeUnit as Unit;
