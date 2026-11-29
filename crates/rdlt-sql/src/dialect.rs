@@ -149,7 +149,8 @@ const QUANTIFIERS: [Keyword; 4] = [Keyword::ALL, Keyword::DISTINCT, Keyword::BY,
 /// that query again with it, past any budget, as it need read no operand: two such queries in
 /// 280 bytes took two seconds to refuse, three took 37. No admitted query holds another, and
 /// sqlparser reads a `SELECT` as a name, as in `AS select` or `input.select`, only where no
-/// query begins.
+/// query begins; after a parenthesis it is refused even where it would be one, and is quoted
+/// there.
 pub(crate) fn another_query(tokens: &[TokenWithSpan]) -> bool {
     let mut opened = false;
     for token in tokens.iter().map(|token| &token.token) {

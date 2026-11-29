@@ -541,7 +541,19 @@ fn select_is_still_read_as_a_name_where_no_query_begins() {
         "SELECT n FROM input AS select",
         "SELECT n AS x FROM input WHERE select = 1",
         "SELECT \"select\" FROM input",
+        "SELECT CAST(\"select\" AS INT) AS x FROM input",
     ] {
         assert!(Sql::parse(text).is_ok(), "{text}");
+    }
+}
+
+#[test]
+fn a_select_after_a_parenthesis_is_refused_even_as_a_name() {
+    for text in [
+        "SELECT CAST(select AS INT) AS x FROM input",
+        "SELECT abs(select) AS x FROM input",
+        "SELECT coalesce(select, 0) AS x FROM input",
+    ] {
+        refused_as_another_query(text);
     }
 }

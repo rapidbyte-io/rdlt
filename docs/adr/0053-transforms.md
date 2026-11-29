@@ -189,7 +189,13 @@ determinism under simulation whatever the configuration says.
     repeated before an operand that fails, finds no other read so. Nor is a query read with its
     table first, `FROM input SELECT n`: sqlparser reads each parenthesised table first as such a
     query and then as a join, so a nest of `FROM (` was read again a level, its work growing as
-    the square of its depth. Past every path found, the
+    the square of its depth. Nor is a query read beside the transform's own: a `SELECT` after a
+    parenthesis, or after a set operation's word and its quantifiers, begins one, and such text
+    is refused before it is parsed, as a nested query or a set operation. sqlparser reads each
+    parenthesised table as a derived table and, where that fails, as a join, so a query within a
+    nest of them was read again for each level around it, and the nests within that query again
+    with it: three such queries in 289 bytes took 37 seconds. A column named `select` is a name
+    only quoted after a parenthesis, `CAST("select" AS INT)`. Past every path found, the
     parser's work is held to 16 a token of the text, backtracks included, and the text is
     refused beyond it: a read costs one and every token a typed string's type tried there may
     take, up to the first bracket within its parentheses, which tables built once for the text
