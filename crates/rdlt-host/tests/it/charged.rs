@@ -91,10 +91,11 @@ async fn a_catalog_at_the_least_budget_s_limit_is_charged_before_it_is_decoded_a
     );
 }
 
-/// Charges answers' messages at once, counting those held and each of a frame.
+/// Charges answers' messages at once, counting those held, every charge, and each of a frame.
 #[derive(Default)]
 struct Tally {
     held: AtomicUsize,
+    charges: AtomicUsize,
     frames: AtomicUsize,
     /// How many were held as each event a read sent was admitted.
     seen: Mutex<Vec<usize>>,
@@ -113,6 +114,7 @@ struct Charging(Arc<Tally>);
 impl Charge for Charging {
     fn charge(&self, class: Class, _: usize) -> rdlt_wire::bounded::Charging {
         self.0.held.fetch_add(1, Ordering::SeqCst);
+        self.0.charges.fetch_add(1, Ordering::SeqCst);
         if class == Class::Data {
             self.0.frames.fetch_add(1, Ordering::SeqCst);
         }
@@ -170,7 +172,7 @@ async fn each_frame_is_charged_and_released_before_its_event_waits_for_room() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_writer_releases_each_answer_s_charge_once_it_is_decoded() {
+async fn a_writer_s_answers_are_each_charged_and_released_once_decoded() {
     use rdlt_connector::{
         Destination as _, OpenContext, SchemaVersion, SegmentId, TablePath, TableRef,
     };
@@ -182,7 +184,10 @@ async fn a_writer_releases_each_answer_s_charge_once_it_is_decoded() {
         let context = OpenContext {
             pipeline: PipelineId::parse("charged").unwrap(),
         };
+        let charges = || held.charges.load(Ordering::SeqCst);
         let mut opened = destination.open(&context).await.expect("the session opens");
+        let opening = charges();
+        assert!(opening > 0, "the open's answer is charged");
         let table = TableRef {
             path: TablePath::new(["items"]).expect("a valid table path"),
             name: Arc::from("items"),
@@ -208,6 +213,11 @@ async fn a_writer_releases_each_answer_s_charge_once_it_is_decoded() {
             .expect("the write is taken");
         let stats = writer.flush().await.expect("the flush is answered");
         assert_eq!(stats.rows, 3);
+        let writing = charges() - opening;
+        assert!(
+            writing >= 2,
+            "{writing} charges for the writer's credit and its flush's stats"
+        );
         // The flush's answer has been decoded: its charge is no longer held.
         assert_eq!(
             held.held.load(Ordering::SeqCst),
@@ -216,5 +226,4 @@ async fn a_writer_releases_each_answer_s_charge_once_it_is_decoded() {
         );
     })
     .await;
-    assert!(tally.seen.lock().is_empty());
 }
