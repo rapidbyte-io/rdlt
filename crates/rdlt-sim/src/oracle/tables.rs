@@ -13,6 +13,7 @@ use rdlt_engine::{Nested, WriteMode};
 use rdlt_testkit::canon::{Canon, storage};
 use rdlt_testkit::lattice;
 
+use super::expected::levels::first_key;
 use super::expected::{self, Expected, Placement};
 use super::names;
 use super::rows::Group;
@@ -85,7 +86,11 @@ fn check_excluded(world: &World, stream: &SimStream, seed: Seed) {
         columns.iter().any(|excluded| excluded.name == name)
     };
     for path in table_paths(world, &stream.name) {
-        if let Some(column) = path.get(1).filter(|column| excluded(column)) {
+        if let Some(column) = path
+            .get(1)
+            .map(|level| first_key(level))
+            .filter(|column| excluded(column))
+        {
             panic!(
                 "seed {seed}: stream {}: table {path:?} holds the arrays of excluded column \
                  {column}",
@@ -231,8 +236,8 @@ impl Table<'_> {
     }
 
     /// The identity of `row`: its root row's id and value, then the array positions leading to
-    /// it, read from its lineage, its parent's id naming a row of a table whose path its own
-    /// extends; and its own lineage id.
+    /// it, read from its lineage, its parent's id naming a row of the table one level above its
+    /// own, so a table's rows have parents in one table alone; and its own lineage id.
     fn identity(
         &self,
         row: &Stored,
@@ -254,7 +259,7 @@ impl Table<'_> {
                 return None;
             };
             let (table, parent) = lineage.get(&text(&cell(parent)))?;
-            if table.len() >= self.path.len() || !self.path.starts_with(table) {
+            if table.as_slice() != &self.path[..self.path.len() - 1] {
                 return None;
             }
             let idx = text(&cell(idx));

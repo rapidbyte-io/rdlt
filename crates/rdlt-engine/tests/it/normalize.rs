@@ -8,7 +8,10 @@ use arrow_array::cast::AsArray;
 use arrow_array::types::{Int32Type, Int64Type};
 use arrow_array::{ArrayRef, Int64Array, ListArray, RecordBatch, StringArray, StructArray};
 use arrow_schema::Field;
-use rdlt_connector::{Destination, Field as RdltField, Fields, LogicalType, TableSchema};
+use rdlt_connector::{
+    Destination, Field as RdltField, Fields, LogicalType, OpenContext, PipelineId, PipelineState,
+    TablePath, TableSchema,
+};
 use rdlt_connector_reference::{published, schema};
 use rdlt_engine::{
     BatchPolicy, Discard, DiscardReason, ErrorKind, Nested, ResetScope, RunOutcome, RunStatus,
@@ -101,6 +104,48 @@ async fn arrays_land_in_child_tables_whose_rows_name_their_parents() {
         })
         .collect();
     assert_eq!(idx, [0, 1]);
+}
+
+/// Each child table state records for the pipeline `store`, by its identifier, beside that of
+/// the table one level up its path, whose rows hold its parents.
+async fn families(store: &str) -> Vec<(String, String)> {
+    let context = OpenContext {
+        pipeline: PipelineId::parse(store).expect("a valid pipeline"),
+    };
+    let opened = memory(store).await.open(&context).await.expect("it opens");
+    let state = PipelineState::from_records(&opened.state).expect("the state reads");
+    let named = |path: &TablePath| state.tables[path].physical.as_deref().map(str::to_owned);
+    let mut families = Vec::new();
+    for path in state.tables.keys() {
+        let segments: Vec<&str> = path.segments().collect();
+        if let [parent @ .., _] = segments.as_slice()
+            && !parent.is_empty()
+        {
+            let parent = TablePath::new(parent).expect("a valid path");
+            let pair = (named(path), named(&parent));
+            families.push((pair.0.expect("named"), pair.1.expect("named")));
+        }
+    }
+    families
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_object_that_becomes_an_array_of_objects_gives_its_arrays_tables_of_their_own() {
+    let store = "reshaped";
+    // Two pushes, a flush each: an object holding an array, then an array of objects holding one.
+    let pushes = [r#"{"id":1,"a":{"b":[1]}}"#, r#"{"id":2,"a":[{"b":[2]}]}"#];
+    let source = BatchStream::json("events", &pushes);
+    succeeded(&load(store, vec![source], vec![normalized("events")]).await);
+    let families = families(store).await;
+    assert_eq!(families.len(), 3, "{families:?}");
+    for (child, parent) in families {
+        let ids = lineage(store, &parent, "_rdlt_id");
+        let parents = lineage(store, &child, "_rdlt_parent_id");
+        assert!(
+            parents.iter().all(|id| ids.contains(id)),
+            "{child} holds rows whose parents {parent} lacks"
+        );
+    }
 }
 
 /// D4: child tables alias across parents.

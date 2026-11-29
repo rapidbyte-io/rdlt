@@ -8,6 +8,8 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use crate::limits::MAX_TABLE_PATH_SEGMENT_BYTES;
+
 /// Why a value was rejected as an identifier.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum IdError {
@@ -218,13 +220,18 @@ impl fmt::Display for StreamName {
 pub struct TablePath(Vec<Arc<str>>);
 
 impl TablePath {
-    /// Validates `segments` as a table path: at least one segment, each 1–256 bytes without
-    /// control characters.
+    /// Validates `segments` as a table path: at least one segment, each of 1 to
+    /// [`MAX_TABLE_PATH_SEGMENT_BYTES`] bytes without control characters.
     pub fn new<S: AsRef<str>>(segments: impl IntoIterator<Item = S>) -> Result<Self, IdError> {
         let mut path = Vec::new();
         for segment in segments {
             let segment = segment.as_ref();
-            validate("table path segment", segment, 256, printable)?;
+            validate(
+                "table path segment",
+                segment,
+                MAX_TABLE_PATH_SEGMENT_BYTES,
+                printable,
+            )?;
             path.push(Arc::from(segment));
         }
         if path.is_empty() {

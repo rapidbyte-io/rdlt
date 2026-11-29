@@ -86,16 +86,31 @@ fn shaped(depth: u32, width: Width) -> BoxedStrategy<Shape> {
     prop_oneof![3 => leaf, 1 => object, 1 => array].boxed()
 }
 
+/// An object holding an array of integers, or an array of such objects: a column of one in one
+/// batch and of the other in another holds arrays of one path below two different tables.
+fn holding() -> BoxedStrategy<Shape> {
+    use LogicalType as T;
+    let integers = plain(T::Int64, Vec::new());
+    let list = |item: Shape| {
+        let field = Field::new("item", item.logical.clone(), true);
+        plain(T::List(Box::new(field)), vec![item])
+    };
+    let held = list(integers);
+    let field = Field::new("x", held.logical.clone(), true);
+    let fields = Fields::new(vec![field]).expect("one field");
+    let object = plain(T::Struct(fields), vec![held]);
+    prop_oneof![Just(object.clone()), Just(list(object))].boxed()
+}
+
 /// A batch of one to three of the columns `a`, `b` and `c`, in any order, each of a type
-/// [`arrow_shape`] draws, and up to six rows.
+/// [`arrow_shape`] draws or, now and then, an object holding an array or an array of them, and up
+/// to six rows.
 pub fn drawn() -> impl Strategy<Value = Drawn> {
     super::some(&["a", "b", "c"])
         .prop_flat_map(|names| {
             let count = names.len();
-            (
-                Just(names),
-                proptest::collection::vec(arrow_shape(2), count),
-            )
+            let column = prop_oneof![4 => arrow_shape(2), 1 => holding()];
+            (Just(names), proptest::collection::vec(column, count))
         })
         .prop_flat_map(|(names, shapes)| {
             let row: Vec<_> = shapes.iter().map(|shape| value(shape, true)).collect();
@@ -109,7 +124,8 @@ pub fn drawn() -> impl Strategy<Value = Drawn> {
 }
 
 /// One to four batches as [`drawn`] draws each: a column an array in one batch may be an object
-/// or a scalar in another, and arrays may sit beside each other.
+/// or a scalar in another, an object holding an array in one and an array of such objects in
+/// another, and arrays may sit beside each other.
 pub fn batches() -> impl Strategy<Value = Vec<Drawn>> {
     proptest::collection::vec(drawn(), 1..5)
 }

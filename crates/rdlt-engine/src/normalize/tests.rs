@@ -481,8 +481,12 @@ fn record() -> impl Strategy<Value = Json> {
     let a = prop_oneof![(0_i64..5).prop_map(Json::from), Just(Json::Null)];
     let meta = (maybe(a), maybe(inner)).prop_map(|(a, b)| object(vec![("a", a), ("b", b)]));
     let matrix = array(array((0_i64..3).prop_map(Json::from), 0.0), 0.0);
-    let nested_key = array((0_i64..3).prop_map(Json::from), 0.0)
-        .prop_map(|values| object(vec![("b", Some(values))]));
+    // An object holding an array, or an array of them, from push to push.
+    let holding = || {
+        array((0_i64..3).prop_map(Json::from), 0.0)
+            .prop_map(|values| object(vec![("b", Some(values))]))
+    };
+    let nested_key = prop_oneof![holding(), array(holding(), 0.0)];
     let scalars = (
         maybe((0_i64..4).prop_map(Json::from)),
         maybe(prop_oneof![text(), Just(Json::Null)]),
@@ -685,7 +689,27 @@ fn the_reference_names_child_tables_by_their_arrays_paths() {
     let records = [json!({"a": {"b": [1]}, "a__b": [2]})];
     let tables = expected(&records, &shredded(&records, 1 << 20), &shape(8));
     let paths: Vec<&Vec<String>> = tables.keys().collect();
-    assert_eq!(paths, [&path(&[]), &path(&["a", "b"]), &path(&["a__b"])]);
+    assert_eq!(paths, [&path(&[]), &path(&["a.b"]), &path(&["a__b"])]);
+}
+
+#[test]
+fn an_array_under_an_object_and_one_under_an_array_of_objects_of_one_name_are_two_tables() {
+    // Two pushes, so `a` is an object in one batch and an array of objects in the other.
+    let records = [json!({"a": {"b": [1]}}), json!({"a": [{"b": [2]}]})];
+    let batches: Vec<RecordBatch> = records
+        .iter()
+        .flat_map(|record| shredded(std::slice::from_ref(record), 1 << 20))
+        .collect();
+    let tables = tables_of(&batches, &shape(8));
+    let paths: Vec<&Vec<String>> = tables.keys().collect();
+    let expected_paths = [
+        &path(&[]),
+        &path(&["a"]),
+        &path(&["a", "b"]),
+        &path(&["a.b"]),
+    ];
+    assert_eq!(paths, expected_paths);
+    assert_eq!(tables, expected(&records, &batches, &shape(8)));
 }
 
 #[test]

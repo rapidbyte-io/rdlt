@@ -27,6 +27,24 @@ pub const MAX_RESERVED_PREFIXES: usize = 64;
 /// Bytes: bounds one word or table prefix a destination reserves.
 pub const MAX_RESERVED_BYTES: usize = 256;
 
+/// Bytes: the size of one key of a table path's segment that [`MAX_TABLE_PATH_SEGMENT_BYTES`]
+/// makes room for, though a segment is checked against that limit alone.
+pub const MAX_TABLE_PATH_KEY_BYTES: usize = 256;
+
+/// Bytes: bounds one segment of a table path.
+///
+/// It makes room for [`NESTING_DEPTH`](rdlt_wire::limits::NESTING_DEPTH) keys of up to
+/// [`MAX_TABLE_PATH_KEY_BYTES`] bytes each, every `.` and `\` within a key escaped by `\`, the
+/// keys joined by `.`.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the nesting limit is a few dozen levels"
+)]
+pub const MAX_TABLE_PATH_SEGMENT_BYTES: usize = {
+    let keys = rdlt_wire::limits::NESTING_DEPTH as usize;
+    keys * 2 * MAX_TABLE_PATH_KEY_BYTES + keys - 1
+};
+
 /// Bytes: the least identifier length a destination may declare, which holds an identifier's
 /// hash, the `_` before it, and a character of its name.
 pub const MIN_IDENTIFIER_LEN: u16 = 16;

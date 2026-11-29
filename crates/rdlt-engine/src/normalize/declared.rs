@@ -11,6 +11,7 @@ use rdlt_connector::{ColumnPath, Field, LogicalType, TableSchema};
 use super::placement::{Container, Placement, placement};
 use super::{Shape, VALUE, name};
 use crate::error::Error;
+use crate::naming::levels;
 use crate::table::Incoming;
 
 /// A child table's path below the stream's table and the columns a declared schema gives it.
@@ -102,7 +103,8 @@ pub(crate) fn root_columns(schema: &TableSchema, shape: &Shape) -> Result<Incomi
 pub(crate) fn children(schema: &TableSchema, shape: &Shape) -> Result<Vec<Child>, Error> {
     let mut children = Vec::new();
     for (path, item, depth) in rows(schema, shape).arrays {
-        items(&path, &item, depth, shape.max_depth, &mut children)?;
+        let level = [levels::segment(&path)];
+        items(&level, &item, depth, shape.max_depth, &mut children)?;
     }
     Ok(children)
 }
@@ -143,7 +145,11 @@ fn items(
     let arrays = std::mem::take(&mut table.arrays);
     children.push((path.to_vec(), table.incoming()?));
     for (child, inner, child_depth) in arrays {
-        let child_path = [path, &child].concat();
+        let child_path: Vec<Arc<str>> = path
+            .iter()
+            .cloned()
+            .chain([levels::segment(&child)])
+            .collect();
         items(&child_path, &inner, child_depth, max_depth, children)?;
     }
     Ok(())

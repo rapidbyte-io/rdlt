@@ -92,6 +92,25 @@ fn containers_deeper_than_the_limit_are_stored_whole() {
 }
 
 #[test]
+fn an_array_under_an_object_and_one_in_an_array_of_objects_land_in_two_tables() {
+    let path = |segments: &[&str]| -> Vec<String> {
+        segments
+            .iter()
+            .map(|segment| (*segment).to_owned())
+            .collect()
+    };
+    let under = normalized(pushed(json!({"b": [1]})), 8);
+    let paths: Vec<&Vec<String>> = under.keys().collect();
+    assert_eq!(paths, [&path(&["s"]), &path(&["s", "a.b"])]);
+    let within = normalized(pushed(json!([{"b": [2]}])), 8);
+    let paths: Vec<&Vec<String>> = within.keys().collect();
+    assert_eq!(
+        paths,
+        [&path(&["s"]), &path(&["s", "a"]), &path(&["s", "a", "b"])]
+    );
+}
+
+#[test]
 fn pushed_arrays_of_arrays_become_grandchild_tables() {
     let tables = normalized(pushed(json!([[1, 2], []])), 8);
     let grandchildren = &tables[&vec!["s".to_owned(), "a".to_owned(), "value".to_owned()]];

@@ -34,6 +34,7 @@ use arrow_select::nullif::nullif;
 use placement::{Container, Placement, placement};
 use rdlt_connector::ColumnPath;
 
+use crate::naming::levels;
 use crate::table::convert::decoded;
 
 pub(crate) use cascade::{Dropped, Pruned};
@@ -68,8 +69,9 @@ pub(crate) enum PushKind {
 /// One table's rows from a normalized batch.
 #[derive(Clone, Debug)]
 pub(crate) struct Part {
-    /// The table's path below the stream's table: empty for the stream's table itself, the path of
-    /// the array its rows come from for a child table.
+    /// The table's path below the stream's table: empty for the stream's table itself, and for a
+    /// child table its parent's path and a segment more, the path of the array its rows come from
+    /// within its parent's row (see [`levels`]).
     pub(crate) path: Vec<Arc<str>>,
     /// The path of each of the batch's columns within its table.
     pub(crate) columns: Arc<[ColumnPath]>,
@@ -144,7 +146,7 @@ pub(crate) fn normalize(
     let normalized = (shape.max_depth, keys.as_ref());
     for (path, array, depth) in arrays {
         expand(
-            &path,
+            &[levels::segment(&path)],
             &array,
             depth,
             parents,
@@ -346,7 +348,11 @@ fn expand(
         roots: Some(&root_positions),
     };
     for (child, array, child_depth) in arrays {
-        let child_path = [path, &child].concat();
+        let child_path: Vec<Arc<str>> = path
+            .iter()
+            .cloned()
+            .chain([levels::segment(&child)])
+            .collect();
         expand(
             &child_path,
             &array,

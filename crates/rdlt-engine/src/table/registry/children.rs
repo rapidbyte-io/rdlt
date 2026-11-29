@@ -10,6 +10,7 @@ use rdlt_connector::{
 use super::super::model::Model;
 use super::Tables;
 use crate::error::{Error, codes};
+use crate::naming::levels;
 use crate::normalize::declared::Child;
 use crate::policy::SchemaPolicy;
 
@@ -73,10 +74,8 @@ impl Tables {
         let parent = self.resolver(root);
         let root_view = self.view(root);
         let base = &root_view.table;
-        let table_path = TablePath::new(base.path.segments().chain(path.iter().map(AsRef::as_ref)))
-            .map_err(|error| {
-                Error::internal(format!("a child table has no valid path: {error}"))
-            })?;
+        let table_path = child_path(&base.path, path)
+            .ok_or_else(|| Error::internal("a child table has no valid path"))?;
         let root_key = match (&root_view.table.merge, &root_view.meta.id) {
             (Some(key), Some(id)) => Some(RootKey {
                 table: Arc::clone(&root_view.table.name),
@@ -85,10 +84,7 @@ impl Tables {
             }),
             _ => None,
         };
-        let owner = path.first().map_or_else(
-            || Err(Error::internal("a child table's path is empty")),
-            |column| Ok(ColumnPath::from(column.as_ref())),
-        )?;
+        let owner = owner(path).ok_or_else(|| Error::internal("a child table's path is empty"))?;
         let recorded = self.committed.get(&table_path);
         if recorded.is_none() {
             self.admit_another(root, &parent.stream)?;
@@ -147,18 +143,10 @@ impl Tables {
         let resolver = self.resolver(root);
         let mut declared = Vec::with_capacity(children.len());
         for (path, incoming) in children {
-            let segments = view
-                .table
-                .path
-                .segments()
-                .chain(path.iter().map(AsRef::as_ref));
-            let Ok(child) = TablePath::new(segments) else {
+            let Some(child) = child_path(&view.table.path, &path) else {
                 continue;
             };
-            let column = path.first().map_or_else(
-                || ColumnPath::from(""),
-                |column| ColumnPath::from(column.as_ref()),
-            );
+            let column = owner(&path).unwrap_or_else(|| ColumnPath::from(""));
             match resolver.settings.column(&column).policy {
                 _ if !view.model.created() || self.committed.contains_key(&child) => {
                     declared.push((path, incoming));
@@ -191,8 +179,8 @@ impl Tables {
     pub(crate) fn admit_child(&self, root: usize, path: &[Arc<str>], existed: bool) -> Admission {
         let key = (root, path.to_vec());
         let base = self.view(root).table.path.clone();
-        let child = TablePath::new(base.segments().chain(path.iter().map(AsRef::as_ref)));
-        if let Ok(child) = &child
+        let child = child_path(&base, path);
+        if let Some(child) = &child
             && (!existed
                 || self.children.lock().contains_key(&key)
                 || self.committed.contains_key(child))
@@ -200,15 +188,12 @@ impl Tables {
             return Admission::Add;
         }
         // A child table's settings are those of the stream's column whose arrays it holds.
-        let column = path.first().map_or_else(
-            || ColumnPath::from(""),
-            |column| ColumnPath::from(column.as_ref()),
-        );
+        let column = owner(path).unwrap_or_else(|| ColumnPath::from(""));
         match self.resolver(root).settings.column(&column).policy {
             SchemaPolicy::Freeze => Admission::Refuse,
             SchemaPolicy::DiscardValue => Admission::Discard,
             SchemaPolicy::DiscardRow => Admission::DiscardParents,
-            SchemaPolicy::Evolve if child.is_ok() => Admission::Add,
+            SchemaPolicy::Evolve if child.is_some() => Admission::Add,
             SchemaPolicy::Evolve => Admission::Unnamable,
         }
     }
@@ -268,4 +253,21 @@ impl Tables {
         );
         paths
     }
+}
+
+/// The path of the child table at `path` below the table at `base`, where a table can be named
+/// after each of its levels.
+fn child_path(base: &TablePath, path: &[Arc<str>]) -> Option<TablePath> {
+    if !path.iter().all(|level| levels::nameable(level)) {
+        return None;
+    }
+    TablePath::new(base.segments().chain(path.iter().map(AsRef::as_ref))).ok()
+}
+
+/// The stream's column a child table at `path` below its stream's table holds the arrays of,
+/// whose settings it takes: the first key its first level names.
+fn owner(path: &[Arc<str>]) -> Option<ColumnPath> {
+    let first = path.first()?;
+    let keys = levels::keys(first);
+    keys.first().map(|key| ColumnPath::from(key.as_str()))
 }

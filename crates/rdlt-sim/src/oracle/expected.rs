@@ -2,6 +2,7 @@
 //! column path, normalized into child tables at any depth where the stream normalizes.
 
 mod discards;
+pub(super) mod levels;
 mod sent;
 #[cfg(test)]
 mod tests;
@@ -457,8 +458,7 @@ impl Pending {
             optional: self.optional,
         });
         for (path, items, depth) in self.arrays {
-            let mut child_table = table.to_vec();
-            child_table.extend(path);
+            let child_table = [table, &[levels::level(&path)]].concat();
             for (position, item) in items.into_iter().enumerate() {
                 let child = format!("{ident}/{}[{position}]", child_table.join("."));
                 let mut row = Self::default();
