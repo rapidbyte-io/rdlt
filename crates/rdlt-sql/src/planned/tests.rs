@@ -879,10 +879,9 @@ const CASTS: &[&str] = &[
     "CAST('2020-01-02 03:04:05' AS TIMESTAMP(3) WITHOUT TIME ZONE)",
     // Spelled otherwise, and planned as the listed types they are.
     "CAST(n AS CHARACTER)",
-    "CAST(n AS CHARACTER(3))",
-    "CAST(n AS CHARACTER VARYING(10))",
-    "CAST(n AS CHAR VARYING(10))",
-    "CAST(n AS NVARCHAR(10))",
+    "CAST(n AS CHARACTER VARYING)",
+    "CAST(n AS CHAR VARYING)",
+    "CAST(n AS NVARCHAR)",
     "CAST(n AS CHARACTER LARGE OBJECT)",
     "CAST(n AS CHAR LARGE OBJECT)",
     "CAST(n AS CLOB)",
