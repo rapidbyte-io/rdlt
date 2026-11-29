@@ -1225,6 +1225,45 @@ fn the_column_limit_counts_every_column_a_chunk_holds_and_the_join_of_all() {
 }
 
 #[test]
+fn a_column_that_joins_to_json_counts_as_one_however_its_records_are_cut() {
+    let shredded = |text: &str, chunk_bytes: usize, (exact, admitted): (bool, u64)| {
+        let limits = ShredLimits {
+            columns: 3,
+            admitted,
+            exact,
+        };
+        let pushes = [Bytes::from(text.to_owned())];
+        crate::compute::ready(shred(
+            &crate::compute::Pool::inline(),
+            &pushes,
+            chunk_bytes,
+            limits,
+        ))
+        .map(|_| ())
+    };
+    // The object's fields, or the list's items and their field, and `a`: three columns, until
+    // `a` holds a number too and becomes one column of JSON beside `b`.
+    for nested in [r#"{"a":{"x":1,"y":2}}"#, r#"{"a":[{"x":1}]}"#] {
+        let scalar = r#"{"a":1,"b":2}"#;
+        for records in [format!("{nested}\n{scalar}"), format!("{scalar}\n{nested}")] {
+            // Built fast or exactly, or observed first where nothing may be built on speculation.
+            for (chunk_bytes, parsed) in [
+                (1 << 20, (false, 1 << 20)),
+                (1 << 20, (true, 1 << 20)),
+                (1 << 20, (false, 0)),
+                (1, (false, 1 << 20)),
+            ] {
+                assert_eq!(
+                    shredded(&records, chunk_bytes, parsed),
+                    Ok(()),
+                    "{records} in chunks of {chunk_bytes}, exactly and admitted {parsed:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn what_a_chunk_s_columns_of_scalars_hold_is_no_more_than_they_are_charged() {
     held_within_charges(&["1", "\"ab\"", "1.5"]);
 }

@@ -364,11 +364,14 @@ impl<'a> Value<'a> {
     }
 
     /// Stops the column building, since its values joined to `Json`, and checks the rest of this
-    /// value instead; the floats it held are then rendered as JSON text.
+    /// value instead; the floats it held are then rendered as JSON text, and the columns below it
+    /// are no longer counted.
     fn spoil(self) -> Skip<'a> {
-        if self.column.observed().floats() {
+        let observed = self.column.observed();
+        if observed.floats() {
             self.context.json_float();
         }
+        self.context.columns.remove(observed.below());
         self.column.spoil();
         self.context.spoil();
         Skip {

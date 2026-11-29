@@ -160,12 +160,21 @@ pub(crate) struct Look<'a> {
 
 impl<'a> Look<'a> {
     /// Joins a value observed as `observed` into the node; one that makes it `Json` from a
-    /// node holding floats notes them, which building it as JSON text needs written as they were.
+    /// node holding floats notes them, which building it as JSON text needs written as they were,
+    /// and no longer counts the columns below the node.
     fn join(&mut self, observed: &Observed) {
         let floats = self.node.floats() || observed.floats();
+        // Only an object's or an array's node holds columns below its own.
+        let below = match self.node {
+            Observed::Object(_) | Observed::Array(..) => self.node.below(),
+            _ => 0,
+        };
         self.node.join(observed);
-        if floats && *self.node == Observed::Json {
-            self.context.json_float();
+        if matches!(self.node, Observed::Json) {
+            self.context.columns.remove(below);
+            if floats {
+                self.context.json_float();
+            }
         }
     }
 

@@ -56,7 +56,8 @@ and a throughput bound. Pushes also coalesce into batches.
   deeper than `NESTING_DEPTH` (64, the record counting as the first level), more columns than
   the engine's derived `schema_columns` or more than `MAX_CELLS` (32 Mi) cells, `limit_exceeded`;
   anything else unparsable, `json_invalid`. Columns are counted for every column the records
-  hold together, list items included, while a chunk is parsed and for the joined shape. A cell is
+  hold together, list items included, while a chunk is parsed and for the joined shape; a column
+  whose values join to JSON holds those below it as its text, which no longer count. A cell is
   a row under a column holding values: every row takes one in every column, so without the bound
   a small push of sparse, wide records builds gigabytes of nulls; cells are counted a level at a
   time, a list's items being the rows of their level, before anything is built. A refusal quotes
