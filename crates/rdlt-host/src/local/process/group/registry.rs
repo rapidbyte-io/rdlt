@@ -13,13 +13,16 @@ use parking_lot::{Condvar, Mutex, MutexGuard};
 use super::{EMPTYING, Held, WATCH};
 
 /// Every group this process spawned and has not seen end, by its leader's process id, with
-/// what stops it; the places held by groups still starting; and the groups that ended with
-/// members remaining.
+/// what stops it; the places held by groups still starting; the stops in progress; and the
+/// groups that ended with members remaining.
 #[derive(Default)]
 struct Groups {
     live: BTreeMap<u32, Arc<Held>>,
     /// The places held by connectors being launched, each a [`Slot`] not yet entered.
     reserved: usize,
+    /// The calls of [`stop_spawned`] in progress: while there is one, no place is taken, and a
+    /// group entered is killed.
+    stopping: usize,
     /// The thread that owns each group, until it is joined once the group has ended.
     threads: BTreeMap<u32, JoinHandle<()>>,
     remaining: Vec<u32>,
@@ -59,6 +62,8 @@ pub(in crate::local::process) struct Slot(());
 impl Drop for Slot {
     fn drop(&mut self) {
         GROUPS.lock().get_or_insert_default().reserved -= 1;
+        // A stop waits for the places held by starts too.
+        ENDED.notify_all();
     }
 }
 
@@ -66,10 +71,16 @@ impl Drop for Slot {
 ///
 /// # Errors
 ///
-/// This process owns or is starting as many groups as it may: [`OWNED`].
+/// This process owns or is starting as many groups as it may: [`OWNED`]; or it is stopping
+/// every connector it spawned.
 pub(in crate::local::process) fn reserve() -> std::io::Result<Slot> {
     let mut guard = GROUPS.lock();
     let groups = guard.get_or_insert_default();
+    if groups.stopping > 0 {
+        return Err(std::io::Error::other(
+            "this process is stopping every connector it spawned",
+        ));
+    }
     room(groups.live.len() + groups.reserved)?;
     groups.reserved += 1;
     Ok(Slot(()))
@@ -107,19 +118,30 @@ pub(in crate::local::process) fn reserved() -> usize {
     GROUPS.lock().get_or_insert_default().reserved
 }
 
+/// Whether a stop is in progress.
+#[cfg(test)]
+fn stopping() -> bool {
+    GROUPS.lock().get_or_insert_default().stopping > 0
+}
+
 static GROUPS: Mutex<Option<Groups>> = Mutex::new(None);
 
 /// Signalled when a group ends.
 static ENDED: Condvar = Condvar::new();
 
 /// Lists the group `id` names, which `held` stops and `thread` owns, as one this process
-/// spawned, in the place `slot` held; the threads of groups that have ended are joined.
+/// spawned, in the place `slot` held, killing it where a stop is in progress; the threads of
+/// groups that have ended are joined.
 pub(super) fn enter(slot: Slot, id: u32, held: Arc<Held>, thread: JoinHandle<()>) {
     let mut guard = GROUPS.lock();
     let groups = guard.get_or_insert_default();
     // The place moves to the live group under one lock: no start sees it free between.
     std::mem::forget(slot);
     groups.reserved -= 1;
+    // Launched as every connector is stopped, it has been asked nothing yet.
+    if groups.stopping > 0 {
+        held.kill();
+    }
     groups.live.insert(id, held);
     groups.threads.insert(id, thread);
     join(guard);
@@ -174,9 +196,10 @@ const KILLED: Duration = EMPTYING.saturating_add(Duration::from_secs(1));
 /// Each connector is stopped as dropping it stops it: `SIGTERM` to its group, `SIGKILL` once
 /// its grace has passed, and its group seen to have no living member. A group still stopping
 /// once `patience` has passed is killed then, whatever is left of its grace, so nothing this
-/// process spawned outlives the call by its grace: no patience kills at once. It blocks, for
-/// `patience` and at most six seconds more, so call it outside a runtime, or on a thread that
-/// may block.
+/// process spawned outlives the call by its grace: no patience kills at once. A connector still
+/// being launched is waited for too, and killed as its group is listed; none is launched while
+/// the call is in progress. It blocks, for `patience` and at most six seconds more, so call it
+/// outside a runtime, or on a thread that may block.
 ///
 /// # Errors
 ///
@@ -184,6 +207,7 @@ const KILLED: Duration = EMPTYING.saturating_add(Duration::from_secs(1));
 /// member after they were.
 pub fn stop_spawned(patience: Duration) -> Result<(), Lingering> {
     let mut guard = GROUPS.lock();
+    guard.get_or_insert_default().stopping += 1;
     for held in guard.get_or_insert_default().live.values() {
         held.stop();
     }
@@ -193,6 +217,7 @@ pub fn stop_spawned(patience: Duration) -> Result<(), Lingering> {
     }
     ended(&mut guard, KILLED);
     let groups = guard.get_or_insert_default();
+    groups.stopping -= 1;
     let mut lingering: Vec<u32> = groups.live.keys().copied().collect();
     lingering.append(&mut groups.remaining);
     lingering.sort_unstable();
@@ -203,14 +228,15 @@ pub fn stop_spawned(patience: Duration) -> Result<(), Lingering> {
     Err(Lingering { groups: lingering })
 }
 
-/// Waits until every group has ended, for `patience` at most.
+/// Waits until every group has ended and no start holds a place, for `patience` at most.
 fn ended(guard: &mut MutexGuard<'static, Option<Groups>>, patience: Duration) {
     let until = Instant::now().checked_add(patience);
     loop {
         let left = until.map_or(WATCH, |until| {
             until.saturating_duration_since(Instant::now())
         });
-        if guard.get_or_insert_default().live.is_empty() || left.is_zero() {
+        let groups = guard.get_or_insert_default();
+        if (groups.live.is_empty() && groups.reserved == 0) || left.is_zero() {
             return;
         }
         ENDED.wait_for(guard, left);

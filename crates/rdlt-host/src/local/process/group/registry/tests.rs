@@ -6,6 +6,7 @@ use parking_lot::Mutex;
 use super::super::{Held, State};
 use super::{
     GROUPS, Lingering, OWNED, REMAINING, StopsSpawned, enter, join, leave, remember, reserve, room,
+    stop_spawned, stopping,
 };
 use crate::local::sandbox::Stops;
 
@@ -125,4 +126,32 @@ fn a_group_that_kept_a_member_is_reported_by_the_next_stop_alone() {
     let lingering = Lingering { groups: vec![7] };
     assert_eq!(StopsSpawned::within(Duration::ZERO).stop(), Err(lingering));
     assert_eq!(StopsSpawned::within(Duration::ZERO).stop(), Ok(()));
+}
+
+#[test]
+fn a_stop_waits_for_the_places_starts_hold_and_no_start_takes_one_meanwhile() {
+    let place = reserve().expect("a place is free");
+    let stop = std::thread::spawn(|| stop_spawned(Duration::from_secs(60)));
+    let began = (0..2000).any(|_| {
+        std::thread::sleep(Duration::from_millis(5));
+        stopping()
+    });
+    assert!(began, "the stop began");
+    assert!(
+        reserve().is_err(),
+        "a start takes no place while every connector is stopped"
+    );
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(
+        !stop.is_finished(),
+        "the stop waits for the start that holds a place"
+    );
+    let given_back = std::time::Instant::now();
+    drop(place);
+    assert_eq!(stop.join().expect("the stop returns"), Ok(()));
+    assert!(
+        given_back.elapsed() < Duration::from_secs(10),
+        "the stop heard the place given back"
+    );
+    drop(reserve().expect("a start takes a place once the stop is done"));
 }
