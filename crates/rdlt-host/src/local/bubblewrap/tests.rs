@@ -276,13 +276,49 @@ fn a_launcher_that_is_not_there_or_makes_no_sandbox_is_refused_with_its_reason()
     }
 }
 
+#[cfg(target_os = "linux")]
 #[test]
-fn whether_a_launcher_makes_a_sandbox_is_tried_once() {
-    let sandbox = Bubblewrap::at("/nonexistent/bwrap");
-    let first = sandbox.usable();
-    assert!(first.is_err());
-    assert_eq!(sandbox.usable(), first);
-    assert!(sandbox.usable.get().is_some());
+fn a_launcher_is_tried_until_it_makes_a_sandbox_and_kept_once_it_has() {
+    if let Err(unusable) = Bubblewrap::new().usable() {
+        rdlt_testkit::process::without_sandbox(&unusable);
+        return;
+    }
+    let directory = tempfile::tempdir().expect("a temporary directory");
+    let path = directory.path().join("bwrap");
+    let sandbox = Bubblewrap::at(&path);
+    let missing = sandbox.usable().expect_err("nothing is there yet");
+    assert_eq!(missing, SandboxError::Missing { path: path.clone() });
+    // Installed since, it is found at the next ask: a link to the launcher itself, which is what
+    // the system may let make a sandbox, and what is opened.
+    std::os::unix::fs::symlink(super::WELL_KNOWN, &path).expect("the launcher is linked");
+    sandbox
+        .usable()
+        .expect("a launcher there now is tried again");
+    // One that made a sandbox is the file opened then, whatever its path names now.
+    std::fs::remove_file(&path).expect("the link is removed");
+    sandbox
+        .usable()
+        .expect("a launcher that made a sandbox is not tried again");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_launcher_the_system_will_not_open_is_refused_with_the_system_s_reason() {
+    let directory = tempfile::tempdir().expect("a temporary directory");
+    let (here, there) = (
+        directory.path().join("here"),
+        directory.path().join("there"),
+    );
+    std::os::unix::fs::symlink(&there, &here).expect("a link");
+    std::os::unix::fs::symlink(&here, &there).expect("a link back");
+    let refused = Bubblewrap::at(&here).usable().expect_err("a loop of links");
+    let SandboxError::Failed { path, source } = &refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!(path, &here);
+    let looped = rustix::io::Errno::LOOP.raw_os_error();
+    assert_eq!(source.io().raw_os_error(), Some(looped));
+    assert_eq!(refused.code(), "sandbox_failed");
 }
 
 #[cfg(target_os = "linux")]

@@ -89,14 +89,15 @@ const ARGS_FD: RawFd = 5;
 /// through a descriptor, never its command line.
 ///
 /// The launcher is found at an absolute path, never through `PATH` or the working directory,
-/// and must be no other user's to change, as a connector's binary must; it is opened once,
-/// and executed from that open file. Whether it can make a sandbox here is tried once, the
-/// first time one is asked for: it needs bubblewrap 0.8 or later and a kernel that gives
-/// unprivileged user namespaces.
+/// and must be no other user's to change, as a connector's binary must; it is opened, and
+/// executed from that open file. Whether it can make a sandbox here is tried when one is asked
+/// for, until a try makes one, and that launcher is kept: it needs bubblewrap 0.8 or later and
+/// a kernel that gives unprivileged user namespaces.
 #[derive(Debug)]
 pub struct Bubblewrap {
     launcher: PathBuf,
-    usable: OnceLock<Result<Arc<Binary>, SandboxError>>,
+    /// The launcher, opened, once it has made a sandbox here.
+    usable: OnceLock<Arc<Binary>>,
 }
 
 impl Default for Bubblewrap {
@@ -205,22 +206,28 @@ impl Bubblewrap {
         args
     }
 
-    /// Whether the launcher makes a sandbox here: it is run once, confining itself, and what
-    /// it answers is kept.
+    /// Whether the launcher makes a sandbox here: it is run, confining itself, until it has made
+    /// one, and then kept.
     ///
     /// # Errors
     ///
     /// [`SandboxError::Unsupported`] where the platform has no sandbox,
     /// [`SandboxError::Missing`] where the launcher is not at its path,
-    /// [`SandboxError::Shared`] where another user may change it, and
-    /// [`SandboxError::Unavailable`] where it runs and makes no sandbox.
+    /// [`SandboxError::Shared`] where another user may change it,
+    /// [`SandboxError::Unavailable`] where it runs and makes no sandbox, and
+    /// [`SandboxError::Failed`] where the operating system refuses a step of opening or running
+    /// it; each is tried again when a sandbox is next asked for.
     pub fn usable(&self) -> Result<(), SandboxError> {
         self.opened().map(|_| ())
     }
 
-    /// The launcher, opened and tried.
+    /// The launcher, opened once a try has made a sandbox with it.
     fn opened(&self) -> Result<Arc<Binary>, SandboxError> {
-        self.usable.get_or_init(|| self.tried()).clone()
+        if let Some(usable) = self.usable.get() {
+            return Ok(Arc::clone(usable));
+        }
+        let tried = self.tried()?;
+        Ok(Arc::clone(self.usable.get_or_init(|| tried)))
     }
 
     fn tried(&self) -> Result<Arc<Binary>, SandboxError> {
@@ -232,6 +239,9 @@ impl Bubblewrap {
             return Err(SandboxError::Missing { path });
         }
         let launcher = Binary::at(&path).map_err(|unfit| match unfit {
+            Unfit::Absent(Some(error)) if error.kind() != std::io::ErrorKind::NotFound => {
+                SandboxError::failed(&path, error)
+            }
             Unfit::Absent(_) => SandboxError::Missing { path: path.clone() },
             Unfit::Shared { path, .. } => SandboxError::Shared { path },
         })?;

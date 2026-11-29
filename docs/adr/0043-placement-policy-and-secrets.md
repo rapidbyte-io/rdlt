@@ -126,12 +126,14 @@ given. A host enforces that only where it closes each of these:
     argument, the environment among them, reaches the launcher through a file only the host
     holds (`--args`), so none is on a command line. The launcher is found at an absolute path,
     `/usr/bin/bwrap` or one configured, never by name; it must be no other user's to change,
-    as a connector's binary must (`sandbox_launcher_shared`), and is opened once and executed
-    from that open file. Whether it makes a sandbox is tried once, by confining the launcher
-    itself: a launcher that is missing (`sandbox_missing`) or makes none, as where
-    unprivileged user namespaces are off (`sandbox_unavailable`), refuses the placement, and so
-    does a step of running it that the operating system refuses (`sandbox_failed`, the system's
-    error kept as its cause).
+    as a connector's binary must (`sandbox_launcher_shared`), and is executed from a file it is
+    opened as. Whether it makes a sandbox is tried by confining the launcher itself, whenever a
+    sandbox is asked for: each try opens it again, until one makes a sandbox, and that open file
+    is then kept and not tried again. A launcher that is not there (`sandbox_missing`) or makes
+    none, as where unprivileged user namespaces are off (`sandbox_unavailable`), refuses the
+    placement, and so does a step of opening or running it that the operating system refuses
+    (`sandbox_failed`, the system's error kept as its cause), as a host out of descriptors
+    meets; the next placement or spawn tries it again.
   - The network grant shares the host's network namespace: every interface and route, the
     host's loopback services and the abstract Unix sockets of that namespace. It gives the
     connector, read only, the host's files that resolve names and its stores of trusted
