@@ -5,6 +5,10 @@ use super::{Merged, Staging};
 use crate::Cores;
 use crate::bench::Normalized;
 
+/// Bytes: a budget whose data share stays above all the run reserves, so no piece of a flush waits
+/// for its room and each push's pieces compact against the whole push.
+const ROOMY: u64 = 16 << 30;
+
 #[test]
 fn a_run_s_ids_repeat_hot_keys_and_are_the_same_in_any_process() {
     let pushes = Merged::pushes(120_000);
@@ -70,6 +74,51 @@ fn a_merge_stages_each_keys_last_row_of_a_flush_and_its_children() {
         assert_eq!(staging, expected, "{rows} rows");
         assert_eq!(report.rows, roots + children);
     }
+}
+
+#[test]
+fn a_run_s_orders_are_those_their_seed_draws() {
+    let pushes = Merged::pushes(Merged::ROWS);
+    assert_eq!(pushes.len(), 4);
+    let mut hasher = blake3::Hasher::new();
+    for push in &pushes {
+        hasher.update(push);
+    }
+    let merged = Merged::try_new(Cores::new(NonZeroUsize::new(2).unwrap()), Merged::ROWS).unwrap();
+    let drawn = (
+        hasher.finalize().to_hex().to_string(),
+        merged.keys(),
+        last_rows(Merged::ROWS),
+    );
+    let staged = (
+        "ee26e457a590b9b22be77bba3629f29901bbe0a895f15bc25dc44a74881ba608".to_owned(),
+        39_099,
+        (61_844, 279_486),
+    );
+    assert_eq!(drawn, staged);
+}
+
+#[test]
+fn each_flush_of_a_run_stages_its_keys_last_rows() {
+    // A piece that waits for its room gives its push's shared compaction up, as designed, so the
+    // run must flush for no room first: else what the later pieces stage depends on timing.
+    let cores = Cores::new(NonZeroUsize::new(2).unwrap());
+    let merged = Merged::within(cores, Merged::ROWS, ROOMY).unwrap();
+    let (report, staging) = merged.run();
+    let pressed: u64 = report
+        .counters
+        .writers
+        .iter()
+        .map(|writer| writer.flushes.pressure)
+        .sum();
+    assert_eq!(pressed, 0, "a writer flushed for room within `ROOMY`");
+    let each_flush = Staging {
+        roots: 61_844,
+        children: 279_486,
+        keys: 39_099,
+        commits: 1,
+    };
+    assert_eq!(staging, each_flush);
 }
 
 #[test]
