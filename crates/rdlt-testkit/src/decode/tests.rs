@@ -4,7 +4,7 @@ use std::sync::Arc;
 use arrow_array::types::Int8Type;
 use arrow_array::{ArrayRef, DictionaryArray, Int8Array, StringArray, StructArray};
 use arrow_schema::{DataType, Field as ArrowField};
-use rdlt_connector::{Field, Fields, LogicalType};
+use rdlt_connector::{Field, Fields, LogicalType, TimeUnit};
 
 use super::{cell, json_as};
 use crate::canon::{Canon, DAY};
@@ -73,4 +73,18 @@ fn a_date_reads_from_the_json_of_the_timestamp_it_widened_to() {
         json_as("\"2019-11-03T01:00:00+01:00\"", &LogicalType::Date),
         midnight
     );
+}
+
+#[test]
+fn a_bare_date_under_any_timestamp_type_reads_as_its_midnight_in_utc() {
+    // A column of dates stored as text keeps each date's text as it widens in place to
+    // timestamps of any zone, where a date is its midnight in UTC.
+    let texts = StringArray::from(vec!["2020-01-02"]);
+    let midnight = Canon::Instant(18_263 * DAY);
+    for zone in [None, Some("UTC"), Some("America/New_York"), Some("+05:30")] {
+        let logical = LogicalType::Timestamp(TimeUnit::Second, zone.map(Arc::from));
+        let read = cell(&texts, 0, &logical, &LogicalType::Utf8, &logical);
+        assert_eq!(read, midnight, "{zone:?}");
+        assert_eq!(json_as("\"2020-01-02\"", &logical), midnight, "{zone:?}");
+    }
 }

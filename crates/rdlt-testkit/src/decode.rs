@@ -317,9 +317,13 @@ fn seconds(text: &str) -> i128 {
     whole * 1_000_000_000 + digits[..9].parse::<i128>().expect("a fraction")
 }
 
-/// Nanoseconds since the epoch of `text`: a date, `T`, a time and an optional `Z` or offset.
+/// Nanoseconds since the epoch of `text`: a date, `T`, a time and an optional `Z` or offset; or a
+/// date alone, which a column of dates widened in place to timestamps keeps, its midnight in UTC
+/// whatever the column's zone.
 fn instant(text: &str) -> i128 {
-    let (day, rest) = text.split_once('T').expect("a timestamp's T");
+    let Some((day, rest)) = text.split_once('T') else {
+        return i128::from(date(text)) * DAY;
+    };
     let (clock, offset) = match rest.find(['Z', '+', '-']) {
         Some(at) => (&rest[..at], &rest[at..]),
         None => (rest, ""),

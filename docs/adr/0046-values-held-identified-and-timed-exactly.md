@@ -88,8 +88,10 @@ quietly, or fail whole streams on one row:
   - a property test of the engine: each value's widening is the same value, its row id and
     history hash the same;
   - a test of each in-process destination, memory, SQLite and the files destination's JSON
-    lines and Arrow files: what a column held reads back as the same value once the column
-    widened, in place or into a variant;
+    lines and Arrow files, and of the memory destination storing floats and decimals as text:
+    what a column held, read as the type state records for it, reads back as the same value once
+    the column widened, in place, to the type the lattice joins, or into a variant; a date's
+    text a column widened in place to timestamps keeps reads as its midnight in UTC;
   - `D-SCHEMA`, which widens a column of each pair of kinds a destination declares it stores
     and widens in place, holding the narrower type's edges, and requires every value back
     exactly.
