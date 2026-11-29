@@ -77,6 +77,10 @@ pub struct HostFile {
     /// The host's TLS for remote connectors.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote: Option<RemoteFiles>,
+    /// Where the file was read from, as an absolute path: no root a pipeline may let its
+    /// connectors write beneath may hold it.
+    #[serde(skip)]
+    read_from: Option<PathBuf>,
 }
 
 /// The host's certificate chain, key and CA bundle, as PEM files.
@@ -118,7 +122,8 @@ impl HostFile {
     }
 
     /// The host file at `path`, read as [`Document::from_path`](crate::Document::from_path)
-    /// reads a document, its faults starting with the file's name.
+    /// reads a document, its faults starting with the file's name: the host it allows lets no
+    /// pipeline write where the file lies.
     ///
     /// # Errors
     ///
@@ -129,11 +134,16 @@ impl HostFile {
     pub async fn from_path(path: impl AsRef<Path>) -> Result<Self, Error> {
         let path = path.as_ref();
         let text = crate::document::file_text(path, HOST_FILE).await?;
-        crate::document::hostile_read_or_default(
+        let mut file = crate::document::hostile_read_or_default::<Self>(
             text.as_str(),
             HOST_FILE,
             Some(&path.display().to_string()),
-        )
+        )?;
+        // Where it was read from, whatever the working directory is by the time it is guarded.
+        let absolute =
+            std::path::absolute(path).map_err(|cause| Error::unreadable(HOST_FILE, path, cause))?;
+        file.read_from = Some(absolute);
+        Ok(file)
     }
 
     /// The host the file allows.
@@ -192,6 +202,9 @@ impl HostFile {
     /// `host`, placing local connectors as the file says.
     #[cfg(feature = "local")]
     fn local(&self, mut host: Host) -> Host {
+        if let Some(path) = &self.read_from {
+            host = host.guarded_file(path);
+        }
         if self.trust_binaries {
             host = host.trust_binaries();
         }

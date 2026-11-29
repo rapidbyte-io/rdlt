@@ -1132,6 +1132,8 @@ async fn load() -> Result<(), Box<dyn std::error::Error>> {
 - A reference asks for 64 paths at most, and a path it asks for twice is granted once.
 - No path a connector is given is reached through another it is given, whatever `..` it holds,
   nor through a link the sandbox makes, as `/lib`: paths are granted side by side.
+- No root that may be written holds the host file or the TLS files the host reads, nor holds or
+  lies within a directory named with `Host::guarded_dir`.
 - A provider honours or refuses every requirement a reference states.
   `.isolation(Isolation::Sandbox)` or `.isolation(Isolation::Remote)` keeps a reference from being placed
   as a connector with the host's access, and `.digest(..)` accepts only the binary with that SHA-256;

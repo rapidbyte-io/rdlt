@@ -158,6 +158,62 @@ fn a_host_gives_local_placement_the_directories_and_roots_it_allows() {
     }
 }
 
+/// A connector found in a directory of its own, `rdlt-connector-guarded`, which a placement
+/// refused before it spawns never runs: trusted, so that it is placed where there is no sandbox
+/// too, its roots held to what is guarded all the same.
+#[cfg(all(feature = "local", feature = "remote"))]
+fn unspawned(directory: &std::path::Path) -> Connector {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let binary = directory.join("rdlt-connector-guarded");
+    std::fs::write(&binary, "#!/bin/sh\nexit 3\n").unwrap();
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+    Connector::new("test.guarded")
+}
+
+#[cfg(all(feature = "local", feature = "remote"))]
+#[tokio::test]
+async fn no_root_a_pipeline_may_write_beneath_holds_what_the_host_keeps() {
+    let connectors = tempfile::tempdir().unwrap();
+    let connector = unspawned(connectors.path());
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("config");
+    std::fs::create_dir(&config).unwrap();
+    let file = config.join("host.yaml");
+    let allowing = format!(
+        "trust_binaries: true\nconnectors: [{}]\nwritable: [{}]\n",
+        connectors.path().display(),
+        root.path().display()
+    );
+    std::fs::write(&file, allowing).unwrap();
+    let read = super::HostFile::from_path(&file).await.unwrap();
+    let pki = rdlt_testkit::tls::Pki::new("ca");
+    let identity = pki.client("host");
+    let tls = super::Tls::from_files(&identity.cert, &identity.key, pki.ca());
+    let remote = Host::new().trust_binaries().remote(tls.await.unwrap());
+    let state = root.path().join("state");
+    let hosts = [
+        ("its host file", read.host().await.unwrap()),
+        ("its TLS files", remote.writable(pki.dir())),
+        (
+            "its state",
+            Host::new()
+                .trust_binaries()
+                .guarded_dir(&state)
+                .writable(root.path()),
+        ),
+    ];
+    for (what, host) in hosts {
+        let host = host.connectors(connectors.path());
+        let refused = host.spec(&connector, Role::Source).await.expect_err(what);
+        assert_eq!(
+            refused.code(),
+            Some(Code::new("grant_root_guarded")),
+            "{what}: {refused:?}"
+        );
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_configuration_reaches_a_private_file_only_beneath_a_directory_the_host_allows() {
     use std::os::unix::fs::PermissionsExt as _;

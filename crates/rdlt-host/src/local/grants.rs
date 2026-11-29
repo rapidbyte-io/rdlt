@@ -151,6 +151,9 @@ pub(crate) struct Guarded {
     pub(crate) directories: Vec<PathBuf>,
     /// Files it may not hold: what confines a connector.
     pub(crate) files: Vec<PathBuf>,
+    /// Files it may not hold, nor the directory each is named in: the host's own, as its
+    /// configuration and its TLS files.
+    pub(crate) kept: Vec<PathBuf>,
 }
 
 /// A program a placement runs, where it was found, and where it lies.
@@ -306,7 +309,7 @@ impl Leases {
             None => None,
         };
         let chains: Vec<&Chain> = tree.iter().map(|(_, held)| &held.chain).collect();
-        guarding(&write_roots, &claim.guarded.directories, &chains, &programs)?;
+        guarding(&write_roots, &claim.guarded, &chains, &programs)?;
         let writable: Vec<&Chain> = write_roots.iter().map(|(_, root)| &root.chain).collect();
         let readable: Vec<&Chain> = read_roots.iter().map(|(_, root)| &root.chain).collect();
         let within = |granted: &Opened, roots: &[&Chain]| {
@@ -572,12 +575,13 @@ fn lexical(path: &Path) -> PathBuf {
 }
 
 /// Refuses a root of `roots`, each one that may be written, that holds or lies within one of
-/// `guarded`, or of `checked`, guarded directories already opened, or holds one of `programs` or
-/// its directory, or lies on the file system of one of `programs` that has a second name:
-/// whoever may write there decides what a host runs, or keeps.
+/// `guarded`'s directories, or of `checked`, guarded directories already opened, or holds one of
+/// `guarded`'s kept files or the directory it is named in, or holds one of `programs` or its
+/// directory, or lies on the file system of one of `programs` that has a second name: whoever
+/// may write there decides what a host runs, or keeps.
 fn guarding(
     roots: &[(&Path, Opened)],
-    guarded: &[PathBuf],
+    guarded: &Guarded,
     checked: &[&Chain],
     programs: &[Program],
 ) -> Result<(), SandboxError> {
@@ -589,12 +593,22 @@ fn guarding(
     };
     // Each with whether a root may not lie within it either.
     let mut directories = Vec::new();
-    for directory in guarded {
+    for directory in &guarded.directories {
         // One that is not there yet is guarded by the nearest directory above it that is.
         let (opened, there) = Opened::nearest(directory).map_err(|_| SandboxError::Grant {
             path: directory.clone(),
         })?;
         directories.push((opened.chain, there));
+    }
+    for kept in &guarded.kept {
+        // A root that holds the file may write it, and one that holds where it is named may
+        // replace it.
+        for path in [kept.parent(), Some(kept.as_path())].into_iter().flatten() {
+            let (opened, _) = Opened::nearest(path).map_err(|_| SandboxError::Grant {
+                path: path.to_owned(),
+            })?;
+            directories.push((opened.chain, false));
+        }
     }
     directories.extend(checked.iter().map(|chain| ((*chain).clone(), true)));
     let directories_of = programs.iter().filter_map(|program| program.chain.parent());

@@ -18,6 +18,15 @@ fn file(path: &Path) -> PathBuf {
     path.to_owned()
 }
 
+/// What is guarded: `directories` and `files`, and no file the host keeps.
+fn guarded(directories: Vec<PathBuf>, files: Vec<PathBuf>) -> Guarded {
+    Guarded {
+        directories,
+        files,
+        kept: Vec::new(),
+    }
+}
+
 /// What a test asks a placement to hold: grants, the roots they may lie in, what is guarded,
 /// and the programs it runs.
 #[derive(Default)]
@@ -240,7 +249,7 @@ fn a_root_that_may_be_written_holds_nothing_that_decides_what_the_host_runs_or_k
     let held = dir(root.path(), "held");
     let leases = Leases::default();
     let guarding = |directories: Vec<PathBuf>, files: Vec<PathBuf>| Asked {
-        guarded: Guarded { directories, files },
+        guarded: guarded(directories, files),
         ..Asked::under(&held)
     };
     let binary = file(&dir(&held, "bin").join("rdlt-connector-x"));
@@ -290,13 +299,45 @@ fn a_root_that_may_be_written_holds_nothing_that_decides_what_the_host_runs_or_k
             read: vec![held.clone()],
             write: Vec::new(),
         },
-        guarded: Guarded {
-            directories: vec![held.join("connectors")],
-            files: vec![held.join("bwrap")],
-        },
+        guarded: guarded(vec![held.join("connectors")], vec![held.join("bwrap")]),
         ..Asked::default()
     };
     drop(reading.running(&binary).taken(&leases).expect("read only"));
+}
+
+#[test]
+fn a_root_that_may_be_written_holds_no_file_the_host_keeps_and_may_lie_beside_one() {
+    let root = tempfile::tempdir().expect("a temporary directory");
+    let config = dir(root.path(), "config");
+    let kept = file(&config.join("host.yaml"));
+    let beside = dir(&config, "data");
+    let leases = Leases::default();
+    let keeping = |kept: &Path, root: &Path| Asked {
+        guarded: Guarded {
+            kept: vec![kept.to_owned()],
+            ..Guarded::default()
+        },
+        ..Asked::under(root)
+    };
+    let absent = config.join("absent.yaml");
+    // The file, the directory it is named in, one above, and for a file not there yet the
+    // nearest directory above it.
+    for (kept, root) in [
+        (&kept, &kept),
+        (&kept, &config),
+        (&kept, &root.path().to_owned()),
+        (&absent, &config),
+    ] {
+        let refused = keeping(kept, root)
+            .taken(&leases)
+            .expect_err("it holds the file");
+        let guarded = SandboxError::Guarded { path: root.clone() };
+        assert_eq!(refused, guarded, "{}", root.display());
+    }
+    for kept in [&kept, &absent] {
+        let taken = keeping(kept, &beside).taken(&leases);
+        drop(taken.expect("a root beside the file holds nothing the host keeps"));
+    }
 }
 
 #[test]
@@ -581,10 +622,7 @@ fn no_root_on_its_file_system_may_be_written_where_the_launcher_has_a_second_nam
     let launcher = file(&bin.join("bwrap"));
     let leases = Leases::default();
     let launching = |root: &Path, launcher: &Path| Asked {
-        guarded: Guarded {
-            directories: Vec::new(),
-            files: vec![launcher.to_owned()],
-        },
+        guarded: guarded(Vec::new(), vec![launcher.to_owned()]),
         ..Asked::under(root)
     };
     drop(

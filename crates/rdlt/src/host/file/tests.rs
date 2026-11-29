@@ -312,3 +312,22 @@ async fn a_host_file_is_read_from_its_path_as_a_document_is() {
     let large = HostFile::from_path(&path).await.unwrap_err();
     assert_eq!(unread(large).0, Some("document_too_large"));
 }
+
+#[tokio::test]
+async fn a_host_file_read_by_a_relative_path_is_known_by_its_absolute_one() {
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(directory.path().join("host.yaml"), "").unwrap();
+    // From the working directory up to the root, and down to the file: nothing is made here.
+    let depth = std::env::current_dir().unwrap().components().count() - 1;
+    let beneath = directory
+        .path()
+        .strip_prefix("/")
+        .unwrap()
+        .join("host.yaml");
+    let file: std::path::PathBuf = std::iter::repeat_n("..", depth).collect();
+    let file = file.join(beneath);
+    assert!(file.is_relative(), "{}", file.display());
+    let read = HostFile::from_path(&file).await.unwrap();
+    let absolute = std::env::current_dir().unwrap().join(&file);
+    assert_eq!(read.read_from.as_deref(), Some(absolute.as_path()));
+}

@@ -238,6 +238,7 @@ fn a_sandboxed_connector_is_not_spawned_once_its_launcher_has_a_second_name() {
     let guarded = Guarded {
         directories: Vec::new(),
         files: vec![launcher.clone()],
+        kept: Vec::new(),
     };
     let lease = Leases::default().take(&Claim {
         access,

@@ -12,9 +12,48 @@ use crate::output::Failure;
 /// setting; with neither, the default host: sandboxed, connectors from
 /// `$XDG_DATA_HOME/rdlt/connectors`, no secret allowed.
 pub(crate) async fn policy(args: &HostArgs) -> Result<rdlt::HostFile, Failure> {
+    read(args, config().as_deref()).await
+}
+
+/// The host `args` and the operator's file allow.
+pub(crate) async fn host(args: &HostArgs) -> Result<rdlt::Host, Failure> {
+    hosted(args, config().as_deref()).await
+}
+
+/// Where the operator's host file is looked for where `--host` names none: `rdlt/host.yaml`
+/// beneath this.
+fn config() -> Option<PathBuf> {
+    xdg("XDG_CONFIG_HOME", ".config")
+}
+
+/// The directory the default host file is looked for in, which no root a connector may write
+/// beneath may hold, beside what a host file it read names: whether or not a file is there, a
+/// connector could make one for the next run.
+pub(crate) fn kept() -> Option<PathBuf> {
+    kept_in(config().as_deref())
+}
+
+/// The directory [`kept`] names, the default host file looked for beneath `config`.
+fn kept_in(config: Option<&Path>) -> Option<PathBuf> {
+    config.map(|dir| dir.join("rdlt"))
+}
+
+/// The host `args` and the operator's file allow, the file looked for beneath `config` where
+/// `args` names none, holding what it keeps from every root.
+async fn hosted(args: &HostArgs, config: Option<&Path>) -> Result<rdlt::Host, Failure> {
+    let host = read(args, config).await?.host().await?;
+    Ok(match kept_in(config) {
+        Some(directory) => host.guarded_dir(directory),
+        None => host,
+    })
+}
+
+/// The policy `args` and the operator's file say, as [`policy`] says, the file looked for beneath
+/// `config` where `args` names none.
+async fn read(args: &HostArgs, config: Option<&Path>) -> Result<rdlt::HostFile, Failure> {
     let file = match &args.file {
         Some(path) => Some(rdlt::HostFile::from_path(path).await?),
-        None => match xdg("XDG_CONFIG_HOME", ".config") {
+        None => match config {
             Some(dir) => {
                 let path = dir.join("rdlt/host.yaml");
                 // A missing file is the default host; anything else that cannot be read fails.
@@ -43,11 +82,6 @@ pub(crate) async fn policy(args: &HostArgs) -> Result<rdlt::HostFile, Failure> {
         policy.remote = Some(rdlt::RemoteFiles::new(cert, key, ca));
     }
     Ok(policy)
-}
-
-/// The host `args` and the operator's file allow.
-pub(crate) async fn host(args: &HostArgs) -> Result<rdlt::Host, Failure> {
-    Ok(policy(args).await?.host().await?)
 }
 
 /// The pipeline the document at `path` describes, read by the facade, which refuses a path that
