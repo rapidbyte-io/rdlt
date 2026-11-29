@@ -63,7 +63,10 @@ carries its lineage: `_rdlt_id`, and in child tables `_rdlt_parent_id`, `_rdlt_r
     normalized stream is refused, `merge_key_json`: its rows would merge by stored text while
     their children follow ids that read the values. Text in a column of JSON that is not JSON
     fails the write, `json_invalid`. An array under a key that cannot name a child table follows
-    the stream's policy, refused as `table_path_invalid` where it does not discard.
+    the stream's policy, refused as `table_path_invalid` where it does not discard. A batch, or
+    an object in it, holding two fields of one name is refused, `batch_schema_invalid`, as a
+    stream that does not normalize refuses it: their columns, or their arrays' child tables,
+    would be one.
   - A merge into a table holding roots identified by position would replace them by key and
     leave their children behind, so it is refused, `table_identity_mismatch`, a Config error,
     until the stream's tables are reset. A normalized load that does not merge records that its

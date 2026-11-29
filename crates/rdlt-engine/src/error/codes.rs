@@ -46,7 +46,8 @@ impl fmt::Display for Code {
 /// The code of the error for a batch policy whose counts or sizes are not more than zero.
 pub const BATCH_POLICY_INVALID: Code = Code("batch_policy_invalid");
 
-/// The code of the error for a source's batch holding a column of no table schema.
+/// The code of the error for a source's batch holding a column of no table schema, or two fields
+/// of one name, in the batch or in an object of a stream that normalizes.
 pub const BATCH_SCHEMA_INVALID: Code = Code("batch_schema_invalid");
 
 /// The code of the error for identifier rules of a destination's that the engine refuses.
