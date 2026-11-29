@@ -171,7 +171,7 @@ impl Observed {
     }
 
     /// How many columns the values hold below their own: an object's fields, a list's items.
-    fn below(&self) -> u64 {
+    pub(crate) fn below(&self) -> u64 {
         match self {
             Self::Object(shape) => shape.columns(),
             Self::Array(item, _) => 1 + item.below(),

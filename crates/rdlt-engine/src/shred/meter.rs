@@ -188,7 +188,8 @@ impl Meter {
 }
 
 /// The columns a chunk's records hold, counted as each first appears, at any depth, a list's
-/// items being one: the limit a schema's columns meet holds for all of them together.
+/// items being one, those below a column given back as it joins to JSON: the limit a schema's
+/// columns meet holds for all of them together.
 #[derive(Debug)]
 pub(crate) struct Columns {
     count: Cell<u64>,
@@ -216,5 +217,11 @@ impl Columns {
         }
         self.count.set(count);
         Ok(())
+    }
+
+    /// Gives back `columns`, counted below a column whose values joined to JSON, which holds them
+    /// as its text.
+    pub(crate) fn remove(&self, columns: u64) {
+        self.count.set(self.count.get().saturating_sub(columns));
     }
 }
