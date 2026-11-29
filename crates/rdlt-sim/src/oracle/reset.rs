@@ -132,6 +132,16 @@ impl Simulation {
         };
         // The raced runs have ended: the stream's positions only move forward from here on.
         self.world.reset.lock().remove(drawn.streams[0].name());
+        let name = drawn.streams[0].name();
+        let reset = self
+            .world
+            .workload
+            .streams
+            .iter()
+            .position(|stream| stream.name == name);
+        if let Some(index) = reset {
+            self.relaxed[index].raced = Some(phase);
+        }
         if let Some(unfinished) = unfinished {
             self.settle(seed, &drawn, unfinished).await;
         }

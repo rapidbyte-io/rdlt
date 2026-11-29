@@ -90,6 +90,21 @@ pub fn completions(world: &World, stream: &str, phase: usize) -> usize {
         .sum()
 }
 
+/// Records that `pipeline` completed a full read of `stream` in `phase`, under `generation`, as a
+/// commit completing it records.
+#[cfg(test)]
+pub(crate) fn complete(
+    world: &World,
+    pipeline: &PipelineId,
+    (stream, phase): (&str, usize),
+    generation: rdlt_connector::GenerationId,
+) {
+    let mut store = world.store.lock();
+    let pipeline = store.pipelines.entry(pipeline.clone()).or_default();
+    let completed = pipeline.completions.entry((stream.to_owned(), phase));
+    completed.or_default().insert(generation);
+}
+
 /// The committed resume offset of a partition: `u64::MAX` once it is done.
 pub(crate) fn committed_next(
     world: &World,

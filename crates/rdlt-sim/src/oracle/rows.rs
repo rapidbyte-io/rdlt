@@ -94,6 +94,43 @@ fn loaded(
     loaded
 }
 
+/// Checks that no stream read in full in `phase` completed its read more often than its
+/// pipeline's runs `started` in the phase, nor, where the seed has neither faults nor
+/// disruptions, less often than its runs of the phase's convergence `succeeded`, each by phase
+/// and pipeline: a run reads each of its streams in full once at most, whatever its attempts, so
+/// a read completed twice in one run lands a copy no run asked for, and a run that succeeded read
+/// each to its end.
+///
+/// A stream a reset raced the runs of in the phase, as an operator left it (`relaxed`), may
+/// complete one read more: a run it raced reads it in full again once the reset ends the read it
+/// had completed.
+pub(super) fn check_completed(
+    world: &World,
+    (started, succeeded, relaxed): (&[Vec<u64>], &[Vec<u64>], &[Relaxed]),
+    phase: usize,
+    seed: Seed,
+) {
+    let (pipelines, features) = (world.workload.pipelines, world.workload.features);
+    let settled = !(features.faults || features.disruptions);
+    for (index, stream) in world.workload.streams.iter().enumerate() {
+        if stream.reads[phase] != ReadMode::Full {
+            continue;
+        }
+        let completed = completions(world, &stream.name, phase);
+        let pipeline = index % pipelines;
+        let (runs, finished) = (started[phase][pipeline], succeeded[phase][pipeline]);
+        let least = if settled { finished } else { 0 };
+        let most = runs + u64::from(relaxed[index].raced == Some(phase));
+        assert!(
+            u64::try_from(completed).is_ok_and(|completed| (least..=most).contains(&completed)),
+            "seed {seed}: stream {} ({:?}) completed {completed} full reads in phase {phase}, \
+             though its pipeline started {runs} runs there, {finished} of which succeeded",
+            stream.name,
+            stream.write,
+        );
+    }
+}
+
 /// A merge key's identity: its key and, for a key spanning two columns, its tag.
 type Identity = (i64, Option<String>);
 

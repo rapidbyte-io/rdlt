@@ -138,6 +138,9 @@ impl Simulation {
             .map(|pipeline| plan(workload, &self.relaxed, pipeline, phase).with_until(until))
             .collect();
         let executed = self.measured(&plans, scenario, clean, network, phase).await;
+        for (pipeline, executed) in executed.iter().enumerate() {
+            self.started[phase][pipeline] += executed.started;
+        }
         self.ledger.ended(phase, scenario, &executed, &self.world);
         self.held_to_plans(scenario, &executed);
         let mut failures = Vec::new();

@@ -61,9 +61,14 @@ every stored cell by type.
   values only ever arrived at one type must be exactly that type, in its own column: a column's
   type holding its values is not enough, as `Json` holds every value. Every batch through one
   table writer must have one schema, as a table writer serves one version. Normalized streams' child tables
-  are checked at any depth, each row matched to its parent through its lineage ids. Where no run
-  was disrupted and no fault injected, the runs' reports must count exactly the rows and values
-  the policy discarded, and on every other seed no more.
+  are checked at any depth, each row matched to its parent through its lineage ids. A stream
+  appended from full reads holds a copy for each read completed, and no stream's full read
+  completes more often in a phase than its pipeline's runs started there, nor, on a seed with
+  neither faults nor disruptions, less often than they succeeded, as a run reads each of its
+  streams in full once at most, whatever its attempts, but once more where a reset races a run,
+  ending the read it had completed, which it reads anew. Where no run was disrupted and no fault
+  injected, the runs' reports must count exactly the rows and values the policy discarded, and on
+  every other seed no more.
 - **Each write goes through a table writer of the schema version it was lowered for.** A table writer's
   `TableRef` names the version of the batches it writes, as the contract's "the schema version
   writes follow" asks, even across a schema change within an attempt; a flush reaches only the

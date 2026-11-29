@@ -58,7 +58,7 @@ pub(crate) use memory::beyond_charge;
 pub use memory::{Held, TRACE_VAR};
 pub(crate) use memory::{Kept, Window, account, aside, charged, freed};
 pub use pressure::Checked;
-use rows::Landed;
+use rows::{Landed, check_completed};
 use scenario::{Scenario, pick};
 use settle::settled;
 
@@ -168,6 +168,8 @@ async fn simulate(seed: Seed, env: Arc<SimEnv>, net: Option<Arc<Net>>, threaded:
         runs: Runs::new(config, env),
         placing,
         relaxed: vec![Relaxed::default(); world.workload.streams.len()],
+        succeeded: vec![vec![0; world.workload.pipelines]; PHASES],
+        started: vec![vec![0; world.workload.pipelines]; PHASES],
         swapping,
         world,
         name,
@@ -208,6 +210,11 @@ struct Simulation {
     /// processes.
     placing: Option<Placing>,
     relaxed: Vec<Relaxed>,
+    /// The runs of each phase's convergence that succeeded, by pipeline, each reading its
+    /// partitions to their ends.
+    succeeded: Vec<Vec<u64>>,
+    /// The runs started in each phase, by pipeline.
+    started: Vec<Vec<u64>>,
     /// The streams whose churning source swaps their partitions, naming fewer than all at once.
     swapping: Swapping,
     /// Bytes: the engine's memory budget, which no run reserves more than.
@@ -270,6 +277,12 @@ impl Simulation {
             stopped = stopped_short;
             settled(seed, &self.world, self.placing.as_ref()).await;
             check_contents(&self.world, &self.relaxed, phase, stopped, seed);
+            check_completed(
+                &self.world,
+                (&self.started, &self.succeeded, &self.relaxed),
+                phase,
+                seed,
+            );
             check_acknowledged(&self.world, stopped, seed);
             check_discards(
                 &self.world,
@@ -313,6 +326,12 @@ impl Simulation {
         let (reports, stopped) = self.converge(phase, rng).await;
         settled(seed, &self.world, self.placing.as_ref()).await;
         check_contents(&self.world, &self.relaxed, phase, stopped, seed);
+        check_completed(
+            &self.world,
+            (&self.started, &self.succeeded, &self.relaxed),
+            phase,
+            seed,
+        );
         check_acknowledged(&self.world, stopped, seed);
         if let Some(landed) = landed {
             let (world, relaxed) = (&self.world, &self.relaxed);
@@ -379,6 +398,7 @@ impl Simulation {
                 .await;
             for (pipeline, success) in ran.succeeded.iter().enumerate() {
                 succeeded[pipeline] |= success;
+                self.succeeded[phase][pipeline] += u64::from(*success);
             }
             if let Some(pipeline) = ran.mended {
                 succeeded[pipeline] = false;

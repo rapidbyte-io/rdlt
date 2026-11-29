@@ -45,6 +45,9 @@ pub struct Relaxed {
     pub mended: Option<usize>,
     /// The phase in which the stream was reset with its tables.
     pub reset: Option<usize>,
+    /// The phase in which a reset of the stream raced its runs, a run it raced reading it in full
+    /// again once the reset ended the read it had completed.
+    pub raced: Option<usize>,
 }
 
 impl Level {
