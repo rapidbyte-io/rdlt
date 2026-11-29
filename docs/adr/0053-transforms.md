@@ -103,8 +103,10 @@ determinism under simulation whatever the configuration says.
     hard delete removed the row and a soft one kept values from before it left. Such a filter,
     or one declaring no columns, refuses an insert or update it keeps that flags columns,
     `transform_partial`; one it does not keep still becomes a delete. A filter reading only the
-    key's top-level columns never flips, so it passes them; a struct holding a nested key column
-    holds other fields too, so a filter reading it is beyond the key. A change log keeps what it
+    top-level columns of the key the table matches rows by, the plan's or else the source's, never
+    flips, so it passes them; a struct holding a nested key column holds other fields too, and
+    the source's key is another column of a stream merged by the plan's, so a filter reading
+    either is beyond the key. A change log keeps what it
     is sent, so its filters follow the rule above.
   - An op naming a column a declared schema lacks is refused when the attempt starts,
     `transform_schema`. A batch lacking it is passed by, as a JSON stream's drift may.

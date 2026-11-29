@@ -71,7 +71,7 @@ fn changes(rows: &[Row<'_>]) -> RecordBatch {
 
 fn ran(plan: &StreamPlan, key: &[&str], batch: RecordBatch, free: u64) -> Result<Ran, Refusal> {
     let key: Vec<ColumnPath> = key.iter().copied().map(ColumnPath::from).collect();
-    let stage = Stage::new(plan, &key, None).expect("the plan has a stage");
+    let stage = Stage::new(plan, &key, &key, None).expect("the plan has a stage");
     let chain = stage.chain(batch.schema_ref())?;
     stage.run(&chain, batch, free)
 }
@@ -322,7 +322,7 @@ fn code(transform: impl Transform) -> Arc<dyn Transform> {
 
 #[test]
 fn a_stream_that_includes_every_column_and_transforms_nothing_has_no_stage() {
-    assert!(Stage::new(&stream(), &[], None).is_none());
+    assert!(Stage::new(&stream(), &[], &[], None).is_none());
 }
 
 #[test]
@@ -331,7 +331,7 @@ fn a_stage_holds_bytes_of_lowering_where_it_transforms_or_moves_flags() {
     let with_flags = changes(&[(Some(1), ChangeOp::Update, Some(flagged))]).schema();
     let without_flags = Arc::new(with_flags.project(&[0, 1, 2, 3]).unwrap());
     let reserves = |plan: StreamPlan, input: &Schema| {
-        let stage = Stage::new(&plan, &[], None).unwrap();
+        let stage = Stage::new(&plan, &[], &[], None).unwrap();
         stage.reserves(input)
     };
     let logged = || stream().read(ReadMode::Cdc).include_only(["id"]);
@@ -348,7 +348,7 @@ fn a_stage_names_the_transform_whose_output_it_leaves() {
         .transform(Op::rename([("a", "b")]))
         .transform(Op::mask(["b"], Mask::Null));
     let last = |plan: &StreamPlan| {
-        let stage = Stage::new(plan, &[], None).unwrap();
+        let stage = Stage::new(plan, &[], &[], None).unwrap();
         stage.last_transform().map(str::to_owned)
     };
     assert_eq!(last(&plan).as_deref(), Some("mask"));
@@ -374,7 +374,7 @@ fn include_keeps_its_columns_and_the_key_as_they_arrive_sharing_their_arrays() {
 fn include_keeps_the_change_time_the_stage_is_timed_by() {
     let plan = stream().include_only(["note"]);
     let time = ColumnPath::from("name");
-    let stage = Stage::new(&plan, &[], Some(&time)).unwrap();
+    let stage = Stage::new(&plan, &[], &[], Some(&time)).unwrap();
     let input = people(&[1]);
     let chain = stage.chain(input.schema_ref()).unwrap();
     let output = stage.run(&chain, input, u64::MAX).unwrap();
@@ -802,6 +802,7 @@ fn moved_flags_are_new_where_the_other_change_columns_are_shared() {
         let stage = Stage::new(
             &stream().read(ReadMode::Cdc).include_only(["name"]),
             &[],
+            &[],
             None,
         );
         let stage = stage.unwrap();
@@ -837,7 +838,7 @@ fn the_room_a_step_asks_counts_the_stage_s_own_work_on_its_rows() {
     let batch = changes(&rows);
     let key = [ColumnPath::from("id")];
     let room = |plan: StreamPlan, flags: bool| {
-        let stage = Stage::new(&plan, &key, None).unwrap();
+        let stage = Stage::new(&plan, &key, &key, None).unwrap();
         let chain = stage.chain(batch.schema_ref()).unwrap();
         let (data, changes) = super::changes::split(&batch, &chain).unwrap();
         let stepping = (
@@ -934,7 +935,7 @@ fn code_whose_output_passes_the_room_is_cut_until_a_row_alone_does() {
 fn transforms_that_drop_or_retype_a_column_the_stream_keeps_are_refused() {
     let refusal = |plan: StreamPlan| {
         let key = [ColumnPath::from("id")];
-        let stage = Stage::new(&plan, &key, None).unwrap();
+        let stage = Stage::new(&plan, &key, &key, None).unwrap();
         stage.chain(people(&[1]).schema_ref()).unwrap_err()
     };
     let dropped = refusal(stream().transform(Op::rename([("id", "key")])));
@@ -999,7 +1000,7 @@ impl Transform for KeyAsText {
 #[test]
 fn a_transform_refusing_its_input_is_refused_naming_it() {
     let plan = stream().transform(Op::rename([("note", "id")]));
-    let stage = Stage::new(&plan, &[], None).unwrap();
+    let stage = Stage::new(&plan, &[], &[], None).unwrap();
     let refused = stage.chain(people(&[1]).schema_ref()).unwrap_err();
     assert!(
         matches!(&refused, Refusal::Schema { transform, error } if transform == "rename" && error.column() == Some("id")),
@@ -1178,7 +1179,7 @@ fn a_row_a_transform_does_not_judge_keeps_what_it_passes_on_and_holds_null_in_wh
     assert!(schema.field_with_name("tag").unwrap().is_nullable());
     // A stream not read as changes computes every row, and its constant holds no null.
     let appended = stream().transform(Op::constant([("tag", Literal::Text("t".to_owned()))]));
-    let stage = Stage::new(&appended, &[], None).unwrap();
+    let stage = Stage::new(&appended, &[], &[], None).unwrap();
     let chain = stage.chain(people(&[1]).schema_ref()).unwrap();
     assert!(
         !chain
@@ -1196,7 +1197,7 @@ fn a_change_stream_s_declared_schema_and_its_batches_meet_one_output() {
         .write(WriteMode::Merge)
         .transform(Op::constant([("tag", Literal::Integer(7))]));
     let key = [ColumnPath::from("id")];
-    let stage = Stage::new(&plan, &key, None).unwrap();
+    let stage = Stage::new(&plan, &key, &key, None).unwrap();
     let batch = changes(&[(Some(1), ChangeOp::Insert, None)]);
     let chained = stage.chain(batch.schema_ref()).unwrap();
     let data = batch.schema().project(&[0, 1]).unwrap();
@@ -1265,7 +1266,7 @@ type Judgement<T> =
 /// takes, and what it makes in that room.
 fn least_room<T>(plan: &StreamPlan, batch: &RecordBatch, judge: Judgement<T>) -> (u64, T) {
     let key = [ColumnPath::from("id")];
-    let stage = Stage::new(plan, &key, None).unwrap();
+    let stage = Stage::new(plan, &key, &key, None).unwrap();
     let chain = stage.chain(batch.schema_ref()).unwrap();
     let (data, changes) = super::changes::split(batch, &chain).unwrap();
     let judged = |free| {
@@ -1608,7 +1609,7 @@ fn a_column_passed_on_or_kept_that_holds_no_null_holds_none_on_a_change_stream()
         Field::new(SEQ_COLUMN, DataType::FixedSizeBinary(16), false),
     ]);
     let key = [ColumnPath::from("id")];
-    let stage = Stage::new(&plan, &key, None).unwrap();
+    let stage = Stage::new(&plan, &key, &key, None).unwrap();
     let chain = stage.chain(&Arc::new(schema)).unwrap();
     let output = chain.data_output();
     let nullable = |name: &str| output.field_with_name(name).unwrap().is_nullable();
@@ -1763,7 +1764,7 @@ impl Transform for Retyped {
 
 #[test]
 fn a_transform_saying_it_passes_a_column_on_as_another_type_breaks_its_contract() {
-    let stage = Stage::new(&stream().transform(code(Retyped)), &[], None).unwrap();
+    let stage = Stage::new(&stream().transform(code(Retyped)), &[], &[], None).unwrap();
     let refused = stage.chain(people(&[1]).schema_ref()).unwrap_err();
     assert!(
         matches!(
@@ -2046,7 +2047,7 @@ fn an_op_naming_a_column_a_declared_schema_lacks_is_refused_where_a_batch_lackin
     let plan = stream()
         .transform(Op::rename([("note", "remark")]))
         .transform(Op::mask(["note"], Mask::Null));
-    let stage = Stage::new(&plan, &[], None).unwrap();
+    let stage = Stage::new(&plan, &[], &[], None).unwrap();
     let schema = people(&[1]).schema();
     let refused = stage.declared(&schema).unwrap_err();
     assert!(
@@ -2056,6 +2057,7 @@ fn an_op_naming_a_column_a_declared_schema_lacks_is_refused_where_a_batch_lackin
     assert!(stage.chain(&schema).is_ok());
     let named = Stage::new(
         &stream().transform(Op::mask(["note"], Mask::Null)),
+        &[],
         &[],
         None,
     );
@@ -2457,7 +2459,7 @@ fn a_part_whose_text_would_decode_beyond_32_bit_offsets_is_cut_before_it_is_deco
     let value = "x".repeat(1 << 20);
     let key = [ColumnPath::from("id")];
     let plan = stream().transform(code(Unlined));
-    let stage = Stage::new(&plan, &key, None).unwrap();
+    let stage = Stage::new(&plan, &key, &key, None).unwrap();
     for (rows, cut) in [(2047, false), (2048, true)] {
         for batch in naming(rows, &[&value]) {
             let chain = stage.chain(batch.schema_ref()).unwrap();
@@ -2485,7 +2487,7 @@ fn a_column_measuring_exactly_what_32_bit_offsets_name_is_decoded_whole() {
     assert_eq!(measured(&filled), decoding::OFFSETS);
     let key = [ColumnPath::from("id")];
     let plan = stream().transform(code(Unlined));
-    let stage = Stage::new(&plan, &key, None).unwrap();
+    let stage = Stage::new(&plan, &key, &key, None).unwrap();
     for (last, beyond) in [
         (filled.clone(), None),
         (filled + "y", Some(decoding::OFFSETS + 1)),
@@ -2588,6 +2590,7 @@ fn a_transform_declaring_what_it_passes_may_not_remake_a_key_a_change_time_or_a_
         let plan = stream().transform(code(Declaring { remade, added }));
         let stage = Stage::new(
             &plan,
+            &[ColumnPath::from("id")],
             &[ColumnPath::from("id")],
             Some(&ColumnPath::from("note")),
         )
@@ -2713,7 +2716,7 @@ fn a_filter_reading_a_struct_holding_a_nested_key_refuses_a_merged_update_it_kee
         .write(WriteMode::Merge)
         .transform(code(reading));
     let key = [ColumnPath::try_from(vec!["s".to_owned(), "id".to_owned()]).unwrap()];
-    let stage = Stage::new(&plan, &key, None).unwrap();
+    let stage = Stage::new(&plan, &key, &key, None).unwrap();
     let chain = stage.chain(batch.schema_ref()).unwrap();
     let refused = stage.run(&chain, batch, u64::MAX).unwrap_err();
     assert!(matches!(refused, Refusal::Rejoined { .. }), "{refused:?}");
@@ -2738,4 +2741,31 @@ fn a_filter_reading_only_the_key_keeps_a_merged_update_leaving_a_column_unchange
     .unwrap();
     assert_eq!(ops(&output.batches), [(Some(2), ChangeOp::Update.code())]);
     assert_eq!(flags_of(&output.batches[0]), [0b0000_0100]);
+}
+
+#[test]
+fn a_filter_reading_a_column_the_stage_keeps_beyond_the_merge_key_refuses_a_merged_update() {
+    // The source's key `id` is kept, and the stream merged by `name`: a row whose `id` the filter
+    // once dropped would come back without the values its update left unchanged.
+    let reading = Even {
+        reads: Some(vec![0]),
+        lined: true,
+    };
+    let plan = stream()
+        .read(ReadMode::Cdc)
+        .write(WriteMode::Merge)
+        .transform(code(reading));
+    let kept = [ColumnPath::from("id"), ColumnPath::from("name")];
+    for (key, refuses) in [(&["name"][..], true), (&["id"][..], false)] {
+        let key: Vec<ColumnPath> = key.iter().copied().map(ColumnPath::from).collect();
+        let stage = Stage::new(&plan, &kept, &key, None).unwrap();
+        let batch = noted_change(2, ChangeOp::Update, true);
+        let chain = stage.chain(batch.schema_ref()).unwrap();
+        let ran = stage.run(&chain, batch, u64::MAX);
+        assert_eq!(
+            matches!(ran, Err(Refusal::Rejoined { .. })),
+            refuses,
+            "merged by {key:?}: {ran:?}"
+        );
+    }
 }

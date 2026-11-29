@@ -49,8 +49,8 @@ pub(crate) struct Stage {
     /// The top-level columns every transform passes on as they arrive: the stream's key and
     /// change time.
     kept: BTreeSet<String>,
-    /// The stream's key columns that are top-level columns: a struct holding a nested key column
-    /// holds other fields beside it.
+    /// The top-level columns of the key the stream's table matches rows by: a struct holding a
+    /// nested key column holds other fields beside it.
     key: BTreeSet<String>,
     rule: FilterRule,
     /// Whether the stream's batches carry change columns.
@@ -108,20 +108,23 @@ struct Running {
 }
 
 impl Stage {
-    /// The stage of `plan`'s stream, matched by `key` and timed by the source's `change_time`;
-    /// none where the stream includes every column and transforms nothing.
+    /// The stage of `plan`'s stream, keeping `kept`'s columns, its rows matched by `key`, the
+    /// columns of those its table matches rows by, and timed by the source's `change_time`; none
+    /// where the stream includes every column and transforms nothing.
+    ///
+    /// A filter reading only the top-level columns of `key` never flips its answer for a row,
+    /// where one reading any other column the stage keeps can.
     pub(crate) fn new(
         plan: &StreamPlan,
+        kept: &[ColumnPath],
         key: &[ColumnPath],
         change_time: Option<&ColumnPath>,
     ) -> Option<Self> {
         if plan.included().is_none() && plan.transforms().is_empty() {
             return None;
         }
-        let root = |column: &ColumnPath| column.segments().next().map(str::to_owned);
-        let kept: BTreeSet<String> = key.iter().chain(change_time).filter_map(root).collect();
-        let top_level = |column: &&ColumnPath| column.segments().nth(1).is_none();
-        let key: BTreeSet<String> = key.iter().filter(top_level).filter_map(root).collect();
+        let kept: BTreeSet<String> = kept.iter().chain(change_time).filter_map(root).collect();
+        let key = top_level(key);
         let included = plan.included().map(|columns| {
             let listed = columns.iter().filter_map(root);
             listed.chain(kept.iter().cloned()).collect()
@@ -457,6 +460,17 @@ impl Chain {
 
 fn internal(what: &str, error: &ArrowError) -> Refusal {
     Refusal::Internal(format!("{what}: {error}"))
+}
+
+/// The top-level column `column` is or lies within.
+fn root(column: &ColumnPath) -> Option<String> {
+    column.segments().next().map(str::to_owned)
+}
+
+/// The columns of `key` that are top-level columns.
+fn top_level(key: &[ColumnPath]) -> BTreeSet<String> {
+    let top_level = |column: &&ColumnPath| column.segments().nth(1).is_none();
+    key.iter().filter(top_level).filter_map(root).collect()
 }
 
 /// A part that does not fit in `free` bytes, as `transform`, or the stage's own work where that
