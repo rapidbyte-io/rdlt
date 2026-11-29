@@ -50,10 +50,11 @@ impl Hangs {
 }
 
 impl World {
-    /// Waits for ever where the draw says the call at `point` hangs: a connector call that never
-    /// returns until its caller gives up on it, as the engine does at its wait for every call but
-    /// a read.
+    /// Counts the call at `point`, landing there a disruption armed for it, then waits for ever
+    /// where the draw says it hangs: a connector call that never returns until its caller gives up
+    /// on it, as the engine does at its wait for every call but a read.
     pub(crate) async fn hang(&self, point: FaultPoint) {
+        self.called().await;
         let faulty = self.faulty.load(Ordering::SeqCst);
         let hangs = self.hangs.lock().hangs(point, faulty);
         if hangs {

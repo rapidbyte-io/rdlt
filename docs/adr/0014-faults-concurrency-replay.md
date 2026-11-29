@@ -50,7 +50,13 @@ Nor does it check that a seed replays alike, or measure how much of the engine i
     injected: four to sixteen. Runs past the fourth draw their disruptions from a generator of
     their own, so a seed's generator draws alike whatever the count.
   - A crash, stop or racing run lands within the length of the last run that succeeded, or a
-    following run's deadline; within two seconds before any run has succeeded.
+    following run's deadline; within two seconds before any run has succeeded. A crash or stop
+    lands too at a call of the connectors drawn among as many as the last attempt a run succeeded
+    in made, sixty-four before one has, drawn apart from every other draw, whichever comes first;
+    a run too short to measure, as a run whose connectors take no time is, is disrupted at its
+    call alone. A crash there drops the runs before the call has its effect, so it lands between
+    any two steps a run takes, the window between a commit landing and its source hearing of it
+    among them; a stop lets the call go on.
 - **Nothing a run began outlives it.** The simulated connectors count the sessions, table writers and
   reads they hold. Once a phase's runs and the engine's tasks have ended, every count must fall
   to zero, and, over the network, every connector's host must run no task, within the longest a

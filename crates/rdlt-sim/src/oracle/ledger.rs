@@ -22,6 +22,8 @@ pub(super) struct Ledger {
     pub(super) waits: Waits,
     /// How long the last run that succeeded took; none before one has.
     pub(super) length: Option<Duration>,
+    /// The calls the connectors made in the last attempt a run succeeded in; none before one has.
+    pub(super) calls: Option<u64>,
 }
 
 impl Ledger {
@@ -61,6 +63,14 @@ impl Ledger {
             for events in &executed.events {
                 events.hash(&mut self.trace);
             }
+        }
+    }
+
+    /// Notes that the runs of an attempt that ended as `executed` made `calls` calls of the
+    /// connectors, where one succeeded.
+    pub(super) fn called(&mut self, executed: &[Executed], calls: u64) {
+        if executed.iter().any(|executed| executed.succeeded) {
+            self.calls = Some(calls);
         }
     }
 

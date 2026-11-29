@@ -210,7 +210,7 @@ impl Changing<'_> {
             self.world.set_faulty(disrupted && features.faults);
             let draws = faults.draws(runs, rng);
             let scenario = if disrupted && features.disruptions {
-                pick(draws, self.ledger.length)
+                pick(draws, self.ledger.length, self.ledger.calls)
             } else {
                 Scenario::Plain
             };
@@ -219,12 +219,21 @@ impl Changing<'_> {
             let network = (disrupted && features.faults && self.placing.is_some())
                 .then(|| SplitMix64::new(draws.next_u64()));
             let plans = std::slice::from_ref(self.plan);
-            let executing = execute_all(self.runs, plans, self.name, self.placing, scenario);
+            let calls = self.world.calls();
+            // Boxed: a run makes the round's future larger than clippy allows.
+            let executing = Box::pin(execute_all(
+                self.runs,
+                plans,
+                self.name,
+                self.placing,
+                scenario,
+            ));
             let executed = match (self.placing, network) {
                 (Some(placing), Some(rng)) => placing.disrupting(rng, executing).await,
                 _ => executing.await,
             };
             self.ledger.ended(round, scenario, &executed, self.world);
+            self.ledger.called(&executed, self.world.calls() - calls);
             let clean = !(disrupted && (features.faults || features.disruptions));
             let failures: Vec<_> = executed
                 .iter()
