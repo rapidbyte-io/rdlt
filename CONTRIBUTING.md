@@ -20,8 +20,9 @@ this standard, and points here where a rule is already stated.
   the specs where your change touches them, and mutation testing of your change, which CI does
   not repeat; CI runs the rest of the pull-request gate.
 - A change that makes a case of `just instructions` take more than 2% more instructions or
-  allocations than `main` names it in an `Instructions-Accepted: <case>` trailer, with the reason
-  in the commit body; the `instructions` check fails otherwise.
+  allocations than `main`, or that adds, removes or renames one, names each such case in an
+  `Instructions-Accepted: <case>` trailer, with the reason in the commit body; the
+  `instructions` check fails otherwise.
 
 ## Tools
 

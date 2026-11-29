@@ -50,7 +50,9 @@ one more key.
 - A case fails when either count is more than 2% above the base's, unless a commit between the
   base and the change has an `Instructions-Accepted: <case>` trailer; a trailer naming no case of
   either tree fails the run. Under 50, one more is more than 2%, so such a count is held exactly.
-  A case only one side has is reported, not judged.
+  A case only one side has fails too, unless a trailer names it: a case added, or removed, or
+  renamed, which a trailer accepts by naming both its names, as a renamed case may have grown. A
+  tree whose benches list no case fails the run whatever its trailers say.
 - In CI, a pull request's base is the first parent of the merge commit CI checks out, the commit
   the change merges into, and a push to `main` is compared with the commit before it.
 - Linux only. CI installs the runner image's valgrind from Ubuntu's archive, unlocked

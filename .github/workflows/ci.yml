@@ -291,10 +291,11 @@ jobs:
       - run: just miri
 
   # Each hot path's instructions and allocations on this change and on the base it merges into,
-  # both built here with one toolchain; a case more than 2% above the base fails unless a commit's
-  # `Instructions-Accepted:` trailer names it. A pull request's checkout is the change merged into
-  # its base, so the base is that merge's first parent; on main each push is compared with the
-  # one before. The cache keeps both sides' dependencies, which build into `target/instructions`.
+  # both built here with one toolchain; a case more than 2% above the base, or that one side alone
+  # has, fails unless a commit's `Instructions-Accepted:` trailer names it. A pull request's
+  # checkout is the change merged into its base, so the base is that merge's first parent; on
+  # main each push is compared with the one before. The cache keeps both sides' dependencies,
+  # which build into `target/instructions`.
   instructions:
     runs-on: ubuntu-24.04
     timeout-minutes: 30

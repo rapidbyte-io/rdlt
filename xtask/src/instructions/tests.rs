@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use super::{
     Counted, Counts, VALGRIND, Verdict, accepted, allocations, benched, change, listed_cases,
-    per_iteration, table, totals, unknown, valgrind_version, verdict,
+    passes, per_iteration, table, totals, unknown, valgrind_version, verdict,
 };
 
 const CALLGRIND: &str = "version: 1\ncreator: callgrind-3.25.1\npid: 7\n\
@@ -134,10 +134,72 @@ fn each_count_comes_to_its_verdict() {
         ),
         (case(None, Some(counts(100, 50))), &none, Verdict::New),
         (case(Some(counts(100, 50)), None), &none, Verdict::Gone),
+        (
+            case(None, Some(counts(100, 50))),
+            &accepting,
+            Verdict::Accepted,
+        ),
+        (
+            case(Some(counts(100, 50)), None),
+            &accepting,
+            Verdict::Accepted,
+        ),
     ];
     for (counted, accepted, expected) in cases {
         assert_eq!(verdict(&counted, 2.0, accepted), expected, "{counted:?}");
     }
+}
+
+#[test]
+fn a_case_one_side_alone_has_fails_the_run_unless_a_trailer_names_it() {
+    let kept = counted("json/check", Some(counts(7, 1)), Some(counts(7, 1)));
+    let renamed = [
+        kept.clone(),
+        counted("shred/nested", Some(counts(100, 50)), None),
+        counted("shred/nested_records", None, Some(counts(130, 50))),
+    ];
+    let removed = [
+        kept.clone(),
+        counted("shred/nested", Some(counts(100, 50)), None),
+    ];
+    let added = [
+        kept.clone(),
+        counted("shred/nested", None, Some(counts(100, 50))),
+    ];
+    let none = BTreeSet::new();
+    let named = |cases: &[&str]| -> BTreeSet<String> {
+        cases.iter().map(|case| (*case).to_owned()).collect()
+    };
+    assert!(passes(std::slice::from_ref(&kept), 2.0, &none).unwrap());
+    for counted in [&renamed[..], &removed, &added] {
+        assert!(!passes(counted, 2.0, &none).unwrap(), "{counted:?}");
+    }
+    // A rename is accepted only where a trailer names both of its names.
+    let both = named(&["shred/nested", "shred/nested_records"]);
+    assert!(passes(&renamed, 2.0, &both).unwrap());
+    assert!(!passes(&renamed, 2.0, &named(&["shred/nested"])).unwrap());
+    assert!(!passes(&renamed, 2.0, &named(&["shred/nested_records"])).unwrap());
+    assert!(passes(&removed, 2.0, &named(&["shred/nested"])).unwrap());
+    assert!(passes(&added, 2.0, &named(&["shred/nested"])).unwrap());
+}
+
+#[test]
+fn a_tree_whose_benchmarks_list_no_case_fails_whatever_the_trailers() {
+    let gone = [
+        counted("shred/nested", Some(counts(100, 50)), None),
+        counted("json/check", Some(counts(7, 1)), None),
+    ];
+    let every: BTreeSet<String> = ["shred/nested".to_owned(), "json/check".to_owned()].into();
+    assert!(passes(&gone, 2.0, &every).is_err());
+    assert!(passes(&[], 2.0, &BTreeSet::new()).is_err());
+}
+
+#[test]
+fn only_a_grown_or_one_sided_case_fails() {
+    let failing = [Verdict::Grew, Verdict::New, Verdict::Gone];
+    let passing = [Verdict::Within, Verdict::Accepted];
+    assert!(failing.iter().all(|verdict| verdict.fails()));
+    assert!(passing.iter().all(|verdict| !verdict.fails()));
 }
 
 #[test]
@@ -192,7 +254,7 @@ fn the_table_gives_each_case_its_counts_changes_and_verdict() {
          |---|---:|---:|---:|---:|---|\n\
          | `ipc/roundtrip` | 200 → 200 | +0.00% | 10 → 10 | +0.00% | within |\n\
          | `passthrough/null_sink` | 100 → 166 | +66.00% | 40 → 40 | +0.00% | more than 2% above the base |\n\
-         | `json/check` | 7 | - | 1 | - | new |\n"
+         | `json/check` | 7 | - | 1 | - | new, and no trailer names it |\n"
     );
 }
 

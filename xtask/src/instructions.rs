@@ -58,12 +58,23 @@ pub(crate) enum Verdict {
     Within,
     /// A count above the limit, and no commit accepts it.
     Grew,
-    /// A count above the limit, and a commit's trailer accepts it.
+    /// A count above the limit, or the case on one side alone, and a commit's trailer accepts
+    /// it.
     Accepted,
-    /// Only this tree has the case.
+    /// Only this tree has the case, and no commit accepts it.
     New,
-    /// Only the base has the case.
+    /// Only the base has the case, and no commit accepts it.
     Gone,
+}
+
+impl Verdict {
+    /// Whether the case fails the run.
+    pub(crate) fn fails(self) -> bool {
+        match self {
+            Self::Within | Self::Accepted => false,
+            Self::Grew | Self::New | Self::Gone => true,
+        }
+    }
 }
 
 /// The allocations a run of the `allocations` benchmark made, from the line it prints.
@@ -112,11 +123,10 @@ pub(crate) fn change(base: u64, head: u64) -> f64 {
 }
 
 /// What `counted` comes to against `limit`, a percentage above the base's count, given the cases
-/// commits accept.
+/// commits accept: a case one side alone has, as one renamed or removed, is accepted only by a
+/// trailer naming it, as a case that grew is.
 pub(crate) fn verdict(counted: &Counted, limit: f64, accepted: &BTreeSet<String>) -> Verdict {
     match (counted.base, counted.head) {
-        (None, _) => Verdict::New,
-        (_, None) => Verdict::Gone,
         (Some(base), Some(head))
             if change(base.instructions, head.instructions) <= limit
                 && change(base.allocations, head.allocations) <= limit =>
@@ -124,8 +134,26 @@ pub(crate) fn verdict(counted: &Counted, limit: f64, accepted: &BTreeSet<String>
             Verdict::Within
         }
         _ if accepted.contains(&counted.case) => Verdict::Accepted,
+        (None, _) => Verdict::New,
+        (_, None) => Verdict::Gone,
         _ => Verdict::Grew,
     }
+}
+
+/// Whether `counted` passes against `limit`, given the cases commits accept: no case fails; an
+/// error where this tree's benchmarks list no case, which no trailer accepts.
+pub(crate) fn passes(
+    counted: &[Counted],
+    limit: f64,
+    accepted: &BTreeSet<String>,
+) -> anyhow::Result<bool> {
+    anyhow::ensure!(
+        counted.iter().any(|case| case.head.is_some()),
+        "this tree's allocations benchmarks list no case"
+    );
+    Ok(!counted
+        .iter()
+        .any(|case| verdict(case, limit, accepted).fails()))
 }
 
 /// The cases named by trailers, one value a line, as `git log --format=%(trailers)` prints them.
@@ -167,8 +195,8 @@ pub(crate) fn table(counted: &[Counted], limit: f64, accepted: &BTreeSet<String>
             Verdict::Within => "within".to_owned(),
             Verdict::Grew => format!("more than {limit}% above the base"),
             Verdict::Accepted => format!("accepted by an {ACCEPTED} trailer"),
-            Verdict::New => "new".to_owned(),
-            Verdict::Gone => "gone".to_owned(),
+            Verdict::New => "new, and no trailer names it".to_owned(),
+            Verdict::Gone => "gone, and no trailer names it".to_owned(),
         };
         writeln!(
             table,
@@ -199,7 +227,8 @@ pub(crate) fn valgrind_version(printed: &str) -> anyhow::Result<(u32, u32)> {
 }
 
 /// Counts every case on `base` and on the tree at `root`, writes the report to
-/// `target/instructions/report.md`, prints it, and fails where a case grew past `limit` percent.
+/// `target/instructions/report.md`, prints it, and fails where a case grew past `limit` percent,
+/// or one side alone has it, and no trailer accepts it, or where this tree lists no case.
 #[expect(clippy::print_stdout, reason = "the report is the command's output")]
 pub(crate) fn run(root: &Path, base: &str, limit: f64) -> anyhow::Result<ExitCode> {
     anyhow::ensure!(
@@ -241,13 +270,10 @@ pub(crate) fn run(root: &Path, base: &str, limit: f64) -> anyhow::Result<ExitCod
     );
     fs::write(out.join("report.md"), &report).context("writing the report")?;
     println!("{report}");
-    let grew = counted
-        .iter()
-        .any(|counted| verdict(counted, limit, &accepted) == Verdict::Grew);
-    Ok(if grew {
-        ExitCode::FAILURE
-    } else {
+    Ok(if passes(&counted, limit, &accepted)? {
         ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     })
 }
 
