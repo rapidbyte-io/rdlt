@@ -60,8 +60,9 @@ carries its lineage: `_rdlt_id`, and in child tables `_rdlt_parent_id`, `_rdlt_r
   - A merge stream's batch lacking a key column, or holding a null or NaN key, is refused before
     it is identified (`merge_key_missing`, `merge_key_null`, `merge_key_nan`); a stream that does
     not merge loads such rows, as it does unnormalized. A merge key stored as JSON on a
-    normalized stream is refused, `merge_key_json`: its rows would merge by stored text while
-    their children follow ids that read the values. Text in a column of JSON that is not JSON
+    normalized stream is refused, `merge_key_json`, whether its rows make the column so or a load
+    that did not normalize did: its rows would merge by stored text while their children follow
+    ids that read the values. Text in a column of JSON that is not JSON
     fails the write, `json_invalid`. An array under a key that cannot name a child table follows
     the stream's policy, refused as `table_path_invalid` where it does not discard. A batch, or
     an object in it, holding two fields of one name is refused, `batch_schema_invalid`, as a
