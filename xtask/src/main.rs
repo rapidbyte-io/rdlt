@@ -60,7 +60,8 @@ enum Command {
         #[arg(long)]
         limit: f64,
     },
-    /// Fail when an llvm-cov JSON export is below the coverage thresholds.
+    /// Print an llvm-cov JSON export's line and branch coverage, and fail where either is below
+    /// its threshold.
     CoverageGate {
         /// Path to the export written by `cargo llvm-cov --json --summary-only`.
         export: PathBuf,

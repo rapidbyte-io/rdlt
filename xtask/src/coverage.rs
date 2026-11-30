@@ -1,8 +1,10 @@
-//! `cargo xtask coverage-gate`: fails when llvm-cov line or branch coverage is below a threshold.
+//! `cargo xtask coverage-gate`: prints llvm-cov's line and branch coverage, and fails when either
+//! is below its threshold.
 
 #[cfg(test)]
 mod tests;
 
+use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
@@ -44,59 +46,84 @@ impl Summary {
     }
 }
 
-/// A metric below its required percentage.
+/// A metric's coverage and the percentage it must reach.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Shortfall {
+pub(crate) struct Measured {
     pub(crate) metric: &'static str,
     pub(crate) actual: f64,
     pub(crate) required: f64,
 }
 
-/// The metrics in an llvm-cov JSON export that fall below `min_lines` or `min_branches`.
-pub(crate) fn shortfalls(
+impl Measured {
+    /// Whether the metric falls below the percentage it must reach.
+    pub(crate) fn short(&self) -> bool {
+        self.actual < self.required
+    }
+}
+
+/// Each metric of an llvm-cov JSON export, lines and branches, with `min_lines` and
+/// `min_branches`, the percentages each must reach.
+pub(crate) fn measured(
     json: &str,
     min_lines: f64,
     min_branches: f64,
-) -> anyhow::Result<Vec<Shortfall>> {
+) -> anyhow::Result<Vec<Measured>> {
     let export: Export = serde_json::from_str(json).context("parsing the llvm-cov JSON export")?;
     let totals = &export
         .data
         .first()
         .context("the llvm-cov export has no data")?
         .totals;
-    let mut found = Vec::new();
-    for (metric, summary, required) in [
+    Ok([
         ("lines", totals.lines, min_lines),
         ("branches", totals.branches, min_branches),
-    ] {
-        let actual = summary.percent();
-        if actual < required {
-            found.push(Shortfall {
-                metric,
-                actual,
-                required,
-            });
-        }
-    }
-    Ok(found)
+    ]
+    .into_iter()
+    .map(|(metric, summary, required)| Measured {
+        metric,
+        actual: summary.percent(),
+        required,
+    })
+    .collect())
 }
 
-/// Reads the export at `path`, prints any shortfall and fails when there is one.
-#[expect(clippy::print_stdout, reason = "shortfalls are the command's output")]
-pub(crate) fn run(path: &Path, min_lines: f64, min_branches: f64) -> anyhow::Result<ExitCode> {
-    let json = fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    let found = shortfalls(&json, min_lines, min_branches)?;
-    for Shortfall {
+/// What the gate prints of `measured`: every metric's total, whether it passes or not, and an
+/// error line for each that falls short.
+pub(crate) fn summary(measured: &[Measured]) -> String {
+    let mut summary = String::new();
+    for Measured {
         metric,
         actual,
         required,
-    } in &found
+    } in measured
     {
-        println!("error: {metric} coverage {actual:.2}% is below {required:.2}%");
+        writeln!(
+            summary,
+            "{metric} coverage {actual:.2}%, at least {required:.2}%"
+        )
+        .expect("writing to a string");
     }
-    Ok(if found.is_empty() {
-        ExitCode::SUCCESS
-    } else {
+    for short in measured.iter().filter(|measured| measured.short()) {
+        writeln!(
+            summary,
+            "error: {} coverage {:.2}% is below {:.2}%",
+            short.metric, short.actual, short.required
+        )
+        .expect("writing to a string");
+    }
+    summary
+}
+
+/// Reads the export at `path`, prints every metric's total and each shortfall, and fails when
+/// there is one.
+#[expect(clippy::print_stdout, reason = "the totals are the command's output")]
+pub(crate) fn run(path: &Path, min_lines: f64, min_branches: f64) -> anyhow::Result<ExitCode> {
+    let json = fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    let measured = measured(&json, min_lines, min_branches)?;
+    print!("{}", summary(&measured));
+    Ok(if measured.iter().any(Measured::short) {
         ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
     })
 }
