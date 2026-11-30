@@ -772,9 +772,9 @@ pub mod partition_state {
 /// A stream's committed state, as a source plans from it.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct StreamState {
-    /// The stream's phase.
-    #[prost(uint32, tag = "1")]
-    pub phase: u32,
+    /// The stream's phase; absent while state records none.
+    #[prost(uint32, optional, tag = "1")]
+    pub phase: ::core::option::Option<u32>,
     /// Each partition's position, with distinct ids.
     #[prost(message, repeated, tag = "2")]
     pub partitions: ::prost::alloc::vec::Vec<PartitionState>,

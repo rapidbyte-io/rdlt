@@ -28,7 +28,8 @@ struct Shaped {
     lagged: AtomicBool,
     /// A partition whose reads send no checkpoint.
     withheld: Option<&'static str>,
-    /// Whether each plan names the phase it plans, as a phased source's do.
+    /// Whether each plan names the phase it plans, which is what state records, as a phased
+    /// source's do.
     naming: bool,
     reading: AtomicUsize,
     busiest: AtomicUsize,
@@ -83,12 +84,11 @@ impl Source for Shaped {
         state: &'a StreamState,
     ) -> BoxFuture<'a, rdlt_connector::Result<PartitionPlan>> {
         Box::pin(async move {
-            let plan = self.inner().plan(stream, state).await?;
-            Ok(if self.naming {
-                plan.phase(state.phase)
-            } else {
-                plan
-            })
+            let mut plan = self.inner().plan(stream, state).await?;
+            if self.naming {
+                plan.phase = state.phase;
+            }
+            Ok(plan)
         })
     }
 

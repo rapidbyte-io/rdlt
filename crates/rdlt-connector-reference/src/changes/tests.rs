@@ -89,7 +89,7 @@ async fn the_snapshot_is_planned_until_every_partition_is_done_then_the_changes(
     assert_eq!(changes.partitions.len(), 1);
     let start: Position = changes.starts[&id].decode(1).unwrap();
     assert_eq!(start.next, 1);
-    state.phase = CHANGES;
+    state.phase = Some(CHANGES);
     let again = source.plan(&orders(), &state).await.unwrap();
     assert_eq!(again.phase, None);
 }

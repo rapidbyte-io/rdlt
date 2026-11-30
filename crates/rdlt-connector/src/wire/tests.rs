@@ -193,7 +193,7 @@ fn stream_state() -> impl Strategy<Value = StreamState> {
         Just(PartitionState::Done)
     ];
     (
-        any::<u16>(),
+        proptest::option::of(any::<u16>()),
         proptest::collection::btree_map(name(), position, 0..4),
         proptest::option::of(any::<u64>()),
         proptest::collection::vec(any::<u64>(), 0..3),
@@ -794,7 +794,7 @@ fn a_partition_named_twice_in_a_stream_state_repeats() {
         state: Some(v1::partition_state::State::Done(v1::Unit {})),
     };
     let state = v1::StreamState {
-        phase: 0,
+        phase: None,
         partitions: vec![partition.clone(), partition],
         generation: None,
         completed: Vec::new(),

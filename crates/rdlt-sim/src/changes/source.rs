@@ -141,7 +141,7 @@ impl ReadStream<SimChangeSource> for Reader {
         if let Some(fault) = source.world.fault(FaultPoint::Partitions) {
             return Err(fault);
         }
-        if state.phase == CHANGES {
+        if state.phase == Some(CHANGES) {
             return Ok(PartitionPlan::new(changes()));
         }
         let stream = self.stream(source);

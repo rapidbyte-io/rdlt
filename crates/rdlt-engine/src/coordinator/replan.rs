@@ -75,7 +75,7 @@ impl Coordinator {
         };
         phases.settled = false;
         match planned.phase {
-            Some(next) if next != phases.phase => Ok(()),
+            Some(next) if Some(next) != phases.phase => Ok(()),
             _ => {
                 run.named = named(&planned);
                 self.rebalance(stream, &planned)

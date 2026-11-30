@@ -7,7 +7,7 @@ impl PipelineState {
         match entry {
             StateEntry::Epoch(epoch) => self.epoch = epoch,
             StateEntry::Phase { stream, phase } => {
-                self.streams.entry(stream).or_default().phase = phase;
+                self.streams.entry(stream).or_default().phase = Some(phase);
             }
             StateEntry::Partition {
                 stream,
@@ -71,7 +71,7 @@ impl PipelineState {
             StateKey::Epoch => self.epoch = Epoch::default(),
             StateKey::Phase(stream) => {
                 if let Some(state) = self.streams.get_mut(stream) {
-                    state.phase = 0;
+                    state.phase = None;
                 }
             }
             StateKey::Partition(stream, partition) => {

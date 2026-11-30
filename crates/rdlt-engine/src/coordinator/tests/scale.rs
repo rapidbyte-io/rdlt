@@ -36,6 +36,8 @@ fn cpu() -> Duration {
 /// A source whose next plan names the partitions `plans` holds next.
 struct Planning {
     plans: Mutex<Vec<Vec<String>>>,
+    /// The phase every plan names, if any.
+    phase: Option<u16>,
 }
 
 impl Source for Planning {
@@ -54,9 +56,9 @@ impl Source for Planning {
     ) -> BoxFuture<'a, Result<PartitionPlan>> {
         Box::pin(async move {
             let ids = self.plans.lock().remove(0);
-            Ok(PartitionPlan::new(
-                ids.iter().map(|id| partition(id)).collect(),
-            ))
+            let mut plan = PartitionPlan::new(ids.iter().map(|id| partition(id)).collect());
+            plan.phase = self.phase;
+            Ok(plan)
         })
     }
 
@@ -96,6 +98,7 @@ async fn tracking(names: &[&str], plans: Vec<Vec<String>>, follow: bool) -> Coor
     coordinator.parts.launcher = Box::new(|_| Ok(()));
     coordinator.parts.source = Arc::new(Planning {
         plans: Mutex::new(plans),
+        phase: None,
     });
     coordinator.parts.follow = follow;
     coordinator
@@ -106,7 +109,7 @@ fn phased_stream(name: &str) -> crate::coordinator::StreamRun {
     let mut changes = stream(WriteMode::Append, None, 0);
     changes.name = StreamName::new(name).unwrap();
     changes.phases = Some(Phases {
-        phase: 0,
+        phase: None,
         reading: BTreeMap::new(),
         committed: BTreeMap::new(),
         begun: None,
@@ -311,4 +314,26 @@ async fn a_partition_read_again_waits_for_no_seal_of_another_stream_s_partition_
             ("returns".to_owned(), 1),
         ]
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_replan_naming_the_recorded_phase_reads_on_and_one_naming_another_waits_for_it() {
+    // The stream records phase 1; a plan naming none stays in it, as one naming it does.
+    for (named, reads) in [(None, true), (Some(1), true), (Some(2), false)] {
+        let mut coordinator = phased(Vec::new(), true).await;
+        coordinator.parts.source = Arc::new(Planning {
+            plans: Mutex::new(vec![vec!["a".to_owned()]]),
+            phase: named,
+        });
+        let phases = coordinator.parts.streams[0].phases.as_mut().unwrap();
+        phases.phase = Some(1);
+        let launched = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&launched);
+        coordinator.parts.launcher = Box::new(move |job| {
+            seen.lock().push(job.partition.id().as_str().to_owned());
+            Ok(())
+        });
+        coordinator.replan().await.unwrap();
+        assert_eq!(!launched.lock().is_empty(), reads, "{named:?}");
+    }
 }

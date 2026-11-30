@@ -296,7 +296,7 @@ fn phased(named: &[&str]) -> StreamRun {
         .map(|id| PartitionId::parse(*id).unwrap())
         .collect();
     changes.phases = Some(super::Phases {
-        phase: 0,
+        phase: None,
         reading: std::collections::BTreeMap::new(),
         committed: std::collections::BTreeMap::new(),
         begun: None,

@@ -153,7 +153,10 @@ async fn a_following_run_begins_the_changes_only_once_the_snapshot_s_end_is_comm
     let (store, planned) = late(WriteMode::Merge).await;
     // The changes phase's state names its own partitions alone: no snapshot position was
     // recorded after it began.
-    let changing: Vec<&StreamState> = planned.iter().filter(|state| state.phase == 1).collect();
+    let changing: Vec<&StreamState> = planned
+        .iter()
+        .filter(|state| state.phase == Some(1))
+        .collect();
     assert!(!changing.is_empty(), "the second run planned the changes");
     for state in changing {
         let stale = state

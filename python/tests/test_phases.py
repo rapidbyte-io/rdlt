@@ -143,7 +143,7 @@ def test_a_plan_starts_a_partition_at_a_cursor_of_its_stream_s_type(
 def test_a_phase_begins_with_its_partitions_read_from_where_its_plan_starts_them(
     tmp_path: Path, connectors: Path
 ) -> None:
-    planned: list[tuple[int, dict[str, object]]] = []
+    planned: list[tuple[int | None, dict[str, object]]] = []
     read: list[tuple[str, object]] = []
 
     def plan(state: StreamState) -> PartitionPlan:
@@ -166,8 +166,8 @@ def test_a_phase_begins_with_its_partitions_read_from_where_its_plan_starts_them
     assert read == [("a", Position()), ("b", Position(next=5))]
     assert all(type(start) is Position for _, start in read)
     # Planned as the run began, once "a" ended, and once "b" did, told the phase it began.
-    assert [phase for phase, _ in planned] == [0, 0, 1]
-    assert planned[1] == (0, {"a": Position(next=1)})
+    assert [phase for phase, _ in planned] == [None, None, 1]
+    assert planned[1] == (None, {"a": Position(next=1)})
     built.build(every_host).run()
     assert planned[3] == (1, {"b": Position(next=6)})
     assert read[2:] == [("b", Position(next=6))]

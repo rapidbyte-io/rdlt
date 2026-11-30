@@ -44,7 +44,7 @@ impl Source for Pushing {
         Box::pin(async move {
             let plan = self.inner.plan(stream, state).await?;
             Ok(if self.phased {
-                plan.phase(state.phase + 1)
+                plan.phase(state.phase.map_or(0, |phase| phase + 1))
             } else {
                 plan
             })

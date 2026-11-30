@@ -171,15 +171,14 @@ impl<'a> Probed<'a> {
         let mut last = Last::Nothing;
         for walked in 0..PHASES {
             let planned = self.plan(&state).await?;
-            let phase = planned.phase.unwrap_or(state.phase);
+            let phase = planned.phase.or(state.phase);
             if walked > 0 && phase == state.phase {
                 break;
             }
             let mut ended = BTreeMap::new();
             let mut told = Vec::new();
-            for partition in &planned.partitions {
-                let start = planned.starts.get(partition.id()).cloned();
-                let probe = self.probe(partition, start).await?;
+            for (partition, start) in super::placed(&planned, &state) {
+                let probe = self.probe(&partition, start).await?;
                 if let Some(end) = probe.end {
                     ended.insert(partition.id().clone(), end);
                 }

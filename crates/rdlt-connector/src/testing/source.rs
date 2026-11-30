@@ -370,10 +370,10 @@ async fn plan(
 }
 
 /// The partitions of `plan`, each from where the engine would read it from `state`, which records
-/// no partition done: a plan beginning a new phase places them at its starts, and any other
-/// resumes each from its recorded cursor, or else its beginning.
+/// no partition done: a plan beginning a new phase, its stream's first among them, places them at
+/// its starts, and any other resumes each from its recorded cursor, or else its beginning.
 fn placed(plan: &PartitionPlan, state: &StreamState) -> Vec<(Partition, Option<Cursor>)> {
-    let begins = plan.phase.is_some_and(|phase| phase != state.phase);
+    let begins = plan.phase.is_some_and(|phase| Some(phase) != state.phase);
     plan.partitions
         .iter()
         .map(|partition| {

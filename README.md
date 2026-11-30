@@ -341,11 +341,11 @@ or `False` where `None` is, fails the call, naming the method.
   its `change_time=` column.
 - **Partitions.** A stream's `partitions` may answer a `Partition(id, unbounded=True)` that never
   ends, which `ctx.partition` then names. Where it names `state`, it is told the stream's
-  committed `StreamState`: its phase, each partition's cursor or `PartitionState.DONE`, the
-  `generation` of the full read in progress and the full reads `completed`. A stream read in
-  phases, as a CDC snapshot and then its changes, answers a whole `PartitionPlan(partitions,
-  phase=, starts=)` from `plan=` instead, each start a cursor of its type, which Rust checks as it
-  checks a Rust stream's plan.
+  committed `StreamState`: its phase, `None` until one is recorded, each partition's cursor or
+  `PartitionState.DONE`, the `generation` of the full read in progress and the full reads
+  `completed`. A stream read in phases, as a CDC snapshot and then its changes, answers a whole
+  `PartitionPlan(partitions, phase=, starts=)` from `plan=` instead, each start a cursor of its
+  type, which Rust checks as it checks a Rust stream's plan.
 - **Change batches.** A stream read as changes, `read_modes=[rdlt.ReadMode.CDC]`, yields
   `changes(batch)`, Arrow data with Rust's `OP_COLUMN` of `ChangeOp`s, `SEQ_COLUMN` of positions
   and, where an update leaves columns unchanged, `UNCHANGED_COLUMN`, as a Rust read's

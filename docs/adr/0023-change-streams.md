@@ -78,8 +78,10 @@ merges, the wire and the simulation must agree on what each change does and in w
   `{ phase: Option<u16>, partitions, starts: BTreeMap<PartitionId, Cursor> }`. It converts from a
   `Vec<Partition>`. `starts` says where each partition of a new phase begins, such as the changes
   starting from the position the snapshot captured. A plan whose phase differs from the recorded
-  one is a transition. The commit that first records it puts the phase and deletes the old phase's
-  partition entries.
+  one is a transition, and so is any phase a plan names where the stream's state records none:
+  `StreamState::phase` is `None` until a phase is recorded, so a stream's first phase may be 0 and
+  start where its plan says. The commit that first records it puts the phase and deletes the old
+  phase's partition entries.
 - **Phases advance within an attempt.** Once every partition of a phased stream's phase has ended
   and its end is committed, the coordinator plans the stream again. A plan naming a new phase
   launches that phase's partitions, from their starts, into the attempt's scope. A plan naming the

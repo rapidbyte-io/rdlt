@@ -30,7 +30,7 @@ fn sample_state() -> PipelineState {
         ..PipelineState::default()
     };
     let orders = state.streams.entry(stream("orders")).or_default();
-    orders.phase = 1;
+    orders.phase = Some(1);
     orders.partitions.insert(partition("p0"), cursor(10));
     orders
         .partitions
@@ -75,10 +75,12 @@ fn sample_state() -> PipelineState {
 fn records_of(state: &PipelineState) -> Vec<StateRecord> {
     let mut entries = vec![StateEntry::Epoch(state.epoch)];
     for (name, stream) in &state.streams {
-        entries.push(StateEntry::Phase {
-            stream: name.clone(),
-            phase: stream.phase,
-        });
+        if let Some(phase) = stream.phase {
+            entries.push(StateEntry::Phase {
+                stream: name.clone(),
+                phase,
+            });
+        }
         entries.extend(partition_entries(state, name, stream));
         if let Some(generation) = stream.generation {
             entries.push(StateEntry::Generation {
@@ -175,6 +177,21 @@ fn state_round_trips_through_records() {
 }
 
 #[test]
+fn a_stream_records_no_phase_until_a_phase_record_is_put_and_none_once_it_is_deleted() {
+    let mut state = PipelineState::default();
+    let first = StateEntry::Phase {
+        stream: stream("orders"),
+        phase: 0,
+    };
+    state.apply(&StateChange::Put(first.to_record())).unwrap();
+    assert_eq!(state.streams[&stream("orders")].phase, Some(0));
+    let key = StateKey::Phase(stream("orders"));
+    state.apply(&StateChange::Delete(key.encode())).unwrap();
+    assert_eq!(state.streams[&stream("orders")].phase, None);
+    assert_eq!(StreamState::default().phase, None);
+}
+
+#[test]
 fn deleting_a_completed_marker_clears_it() {
     let mut state = sample_state();
     let key = StateKey::Completed(stream("orders"));
@@ -203,7 +220,7 @@ fn a_stream_s_reset_marker_is_kept_apart_from_its_position_and_deleting_it_forge
     assert!(state.resets.contains(&stream("orders")));
     state.apply(&StateChange::Delete(key.encode())).unwrap();
     assert!(state.resets.is_empty());
-    assert_eq!(state.streams[&stream("orders")].phase, 1);
+    assert_eq!(state.streams[&stream("orders")].phase, Some(1));
     let marker = StateEntry::Reset {
         stream: stream("events"),
     };
@@ -498,7 +515,7 @@ fn states() -> impl Strategy<Value = PipelineState> {
     let streams = proptest::collection::btree_map(
         prop_oneof![Just("a"), Just("b"), Just("c.d")],
         (
-            any::<u16>(),
+            proptest::option::of(any::<u16>()),
             proptest::collection::btree_map("[a-z0-9]{1,4}", partition_states(), 0..3),
             proptest::option::of((any::<u64>(), any::<bool>())),
             proptest::collection::vec(any::<u64>(), 0..3),
@@ -533,7 +550,10 @@ fn states() -> impl Strategy<Value = PipelineState> {
                     generation: read.map(|(generation, _)| GenerationId(generation)),
                     completed: completed.into_iter().map(GenerationId).collect(),
                 };
-                state.streams.insert(stream(name), recorded);
+                // A stream whose state records nothing is none of the state's streams.
+                if recorded != StreamState::default() {
+                    state.streams.insert(stream(name), recorded);
+                }
             }
             state
         })

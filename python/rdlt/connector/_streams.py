@@ -84,7 +84,7 @@ class Stream:
 
     def plan(
         self,
-        phase: int,
+        phase: int | None,
         positions: Sequence[tuple[str, bool, str | None]],
         generation: int | None,
         completed: Sequence[int],

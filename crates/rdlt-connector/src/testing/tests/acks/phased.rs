@@ -182,8 +182,8 @@ impl ReadStream<Log> for Rows {
 
     async fn plan(&self, source: &Log, state: &StreamState) -> Result<PartitionPlan> {
         let catching_up = match state.phase {
-            CHANGES => false,
-            CATCH_UP => !ended(state, &catch_up(), CATCH_UP_ROWS),
+            Some(CHANGES) => false,
+            Some(CATCH_UP) => !ended(state, &catch_up(), CATCH_UP_ROWS),
             _ if !ended(state, &snapshot(), SNAPSHOT_ROWS) => {
                 return Ok(PartitionPlan::new(vec![Partition::new(snapshot())]));
             }

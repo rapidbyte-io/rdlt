@@ -480,7 +480,7 @@ fn heard_all(coordinator: &mut Coordinator) {
 async fn a_done_partition_owed_as_its_phase_ends_is_told_by_a_later_commit_of_the_attempt() {
     let mut phased = stream(WriteMode::Append, None, 1);
     phased.phases = Some(Phases {
-        phase: 1,
+        phase: Some(1),
         reading: BTreeMap::from([(id(0), 0)]),
         committed: BTreeMap::new(),
         begun: None,

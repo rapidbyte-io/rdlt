@@ -163,7 +163,7 @@ class _Stream(Protocol):
     def spec(self) -> str: ...
     def plan(
         self,
-        phase: int,
+        phase: int | None,
         positions: Sequence[tuple[str, bool, str | None]],
         generation: int | None,
         completed: Sequence[int],

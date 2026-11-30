@@ -256,8 +256,9 @@ impl StateEntry {
 /// A stream's committed position.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StreamState {
-    /// The phase, owned by the source (for example snapshot, then changes).
-    pub phase: u16,
+    /// The phase, owned by the source (for example snapshot, then changes); none while state
+    /// records none.
+    pub phase: Option<u16>,
     /// Each partition's position.
     pub partitions: BTreeMap<PartitionId, PartitionState>,
     /// The full read in progress; a replace stream fills its generation.

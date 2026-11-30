@@ -65,7 +65,7 @@ impl From<&StreamState> for v1::StreamState {
             })
             .collect();
         Self {
-            phase: u32::from(state.phase),
+            phase: state.phase.map(u32::from),
             partitions,
             generation: state.generation.map(|generation| generation.0),
             completed: state
@@ -95,7 +95,10 @@ impl TryFrom<v1::StreamState> for StreamState {
             }
         }
         Ok(Self {
-            phase: narrow("stream phase", state.phase)?,
+            phase: state
+                .phase
+                .map(|phase| narrow("stream phase", phase))
+                .transpose()?,
             partitions,
             generation: state.generation.map(GenerationId),
             completed: state.completed.into_iter().map(GenerationId).collect(),

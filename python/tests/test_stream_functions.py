@@ -256,7 +256,7 @@ def test_partitions_that_name_state_are_told_where_each_partition_stands(
     assert set(told) == {StreamState()}
     told.clear()
     built.build(host(tmp_path, connectors)).run()
-    committed = StreamState(0, {"eu": PartitionState.DONE, "us": _Since(after=7)})
+    committed = StreamState(None, {"eu": PartitionState.DONE, "us": _Since(after=7)})
     assert told, "the second run planned the stream"
     assert all(state == committed for state in told), told
 
@@ -349,7 +349,7 @@ def test_a_class_s_partitions_method_is_told_the_state_where_it_names_it(
     told.clear()
     built.build(host(tmp_path, connectors)).run()
     assert told, "the second run planned the stream"
-    assert set(told) == {StreamState(0, {"eu": _Since(after=3)})}
+    assert set(told) == {StreamState(None, {"eu": _Since(after=3)})}
 
 
 def test_a_read_is_told_the_columns_its_stream_excludes_and_the_limits_it_keeps_within(

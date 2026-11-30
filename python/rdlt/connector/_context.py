@@ -40,7 +40,8 @@ class PartitionPlan:
 
     `partitions` are ids or `Partition`s, as `partitions=` answers them. `phase`, `None` to keep
     the phase the stream's state records, is a number from 0 to 65535: one other than the recorded
-    phase begins it, and the commit that first records it forgets the previous phase's partitions.
+    phase begins it, as any phase does of a stream whose state records none, and the commit that
+    first records it forgets the previous phase's partitions.
     `starts` says where partitions of a new phase start, each a cursor of the stream's type, as a
     CDC stream's changes start from where its snapshot captured them; one without a start starts
     from the beginning, and a plan in the recorded phase resumes each from its committed cursor.
@@ -76,14 +77,14 @@ class PartitionState(enum.Enum):
 class StreamState:
     """A stream's committed position, as the Rust SDK's `StreamState` is.
 
-    `phase` is the stream's phase, `0` until a plan names another. `partitions` maps each
+    `phase` is the stream's phase, `None` until a plan names one. `partitions` maps each
     partition's id to where it stands: the stream's cursor, where its next read resumes, `None`
     for a stream that declares no cursor, or `PartitionState.DONE`, read to its end.
     `generation` is the full read in progress, which a `replace` stream fills, and `completed`
     the generations of recently completed full reads, oldest first.
     """
 
-    phase: int = 0
+    phase: int | None = None
     partitions: Mapping[str, Any] = field(default_factory=dict[str, Any], hash=False)
     generation: int | None = None
     completed: tuple[int, ...] = ()

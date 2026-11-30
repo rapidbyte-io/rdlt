@@ -84,7 +84,7 @@ async fn covered(
         return Ok(Covered::Uncheckpointed);
     }
     let state = StreamState {
-        phase: first.phase.unwrap_or(fresh.phase),
+        phase: first.phase.or(fresh.phase),
         partitions: stood,
         ..StreamState::default()
     };

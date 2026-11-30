@@ -231,7 +231,7 @@ impl ReadStream<ChangesSource> for Changed {
     }
 
     async fn plan(&self, _source: &ChangesSource, state: &StreamState) -> Result<PartitionPlan> {
-        if state.phase == CHANGES {
+        if state.phase == Some(CHANGES) {
             return Ok(PartitionPlan::new(Self::changes()?));
         }
         let snapshot = self.snapshot_ids();

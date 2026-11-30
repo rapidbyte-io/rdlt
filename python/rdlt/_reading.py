@@ -105,7 +105,7 @@ class _Stream(Protocol):
 
     def plan(
         self,
-        phase: int,
+        phase: int | None,
         positions: list[tuple[str, bool, str | None]],
         generation: int | None,
         completed: list[int],
@@ -565,7 +565,7 @@ def checked(source: _Source) -> None:
 
 def planned(
     stream: _Stream,
-    phase: int,
+    phase: int | None,
     positions: list[tuple[str, bool, str | None]],
     generation: int | None,
     completed: list[int],

@@ -59,8 +59,9 @@ impl Partition {
 pub struct PartitionPlan {
     /// The stream's phase the partitions belong to; `None` keeps the phase state records.
     ///
-    /// A phase other than the recorded one begins the phase: the commit that first records it
-    /// forgets the previous phase's partitions.
+    /// A phase other than the recorded one begins the phase, and so does any phase of a stream
+    /// whose state records none: the commit that first records it forgets the previous phase's
+    /// partitions.
     pub phase: Option<u16>,
     /// The partitions, with distinct ids.
     pub partitions: Vec<Partition>,

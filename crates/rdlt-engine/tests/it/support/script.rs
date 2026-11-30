@@ -304,7 +304,7 @@ impl ReadStream<ScriptSource> for Scripted {
     async fn plan(&self, source: &ScriptSource, state: &StreamState) -> Result<PartitionPlan> {
         let planned = PartitionPlan::from(self.partitions(source, state).await?);
         Ok(match source.script.planning_of(self.index) {
-            Planning::Phased => planned.phase(state.phase + 1),
+            Planning::Phased => planned.phase(state.phase.map_or(0, |phase| phase + 1)),
             _ => planned,
         })
     }

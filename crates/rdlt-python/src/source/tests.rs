@@ -619,7 +619,7 @@ streams = [stream]",
                         rdlt_connector::Cursor::encode(1, &serde_json::json!({ "after": 1 }))
                             .unwrap();
                     let state = StreamState {
-                        phase: 3,
+                        phase: Some(3),
                         partitions: BTreeMap::from([(
                             PartitionId::parse("a").unwrap(),
                             PartitionState::Cursor(older),
@@ -669,15 +669,15 @@ streams = [stream]";
             let (_, error) = loaded(py, "python-planned", "incremental", body);
             assert_eq!(error, None);
         }
-        let planned: Vec<(u16, Vec<super::Position>)> = py
+        let planned: Vec<(Option<u16>, Vec<super::Position>)> = py
             .eval(c"__import__('builtins').planned", None, None)
             .unwrap()
             .extract()
             .unwrap();
-        assert_eq!(planned[0], (0, Vec::new()));
+        assert_eq!(planned[0], (None, Vec::new()));
         let after: serde_json::Value = serde_json::json!({ "after": 7 });
         let (phase, positions) = planned.last().expect("the second run planned");
-        assert_eq!(*phase, 0);
+        assert_eq!(*phase, None);
         assert_eq!(positions[0], ("a".to_owned(), true, None));
         assert_eq!((&positions[1].0, positions[1].1), (&"b".to_owned(), false));
         let told: serde_json::Value =

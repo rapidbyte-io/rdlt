@@ -20,13 +20,13 @@ use crate::support::{commit_every, engine, memory, pipeline, stream};
 const PLANS: usize = 6;
 
 /// The phase a stream was planned in, and each committed partition: whether it is done.
-type Planned = (u16, Vec<(String, bool)>);
+type Planned = (Option<u16>, Vec<(String, bool)>);
 
 /// A source that records the state each stream is planned with, and stops the run it is given
 /// when a [`Stop`] says.
 ///
-/// It names the phase of every plan, as a source may, and refuses a stream's plans past
-/// [`PLANS`].
+/// It names the phase of every plan, the snapshot's where state records none, as a source may,
+/// and refuses a stream's plans past [`PLANS`].
 struct Recorded {
     inner: Arc<dyn Source>,
     plans: Mutex<Vec<(String, Planned)>>,
@@ -144,7 +144,7 @@ impl Source for Recorded {
                 )));
             }
             let mut plan = self.inner.plan(stream, state).await?;
-            plan.phase = plan.phase.or(Some(state.phase));
+            plan.phase = plan.phase.or(state.phase).or(Some(SNAPSHOT));
             Ok(plan)
         })
     }
@@ -191,11 +191,11 @@ fn snapshot_read(partitions: usize) -> Planned {
     let read = (0..partitions)
         .map(|index| (format!("snapshot-{index}"), false))
         .collect();
-    (SNAPSHOT, read)
+    (Some(SNAPSHOT), read)
 }
 
 fn changes_read() -> Planned {
-    (CHANGES, vec![("changes".to_owned(), false)])
+    (Some(CHANGES), vec![("changes".to_owned(), false)])
 }
 
 #[tokio::test]
@@ -227,7 +227,7 @@ async fn each_phase_is_planned_from_what_the_last_committed_and_a_settled_stream
     );
     for (name, partitions) in [("orders", 3), ("small", 2)] {
         let expected = vec![
-            (SNAPSHOT, Vec::new()),
+            (None, Vec::new()),
             snapshot_read(partitions),
             changes_read(),
         ];
@@ -278,7 +278,7 @@ async fn a_stopped_run_starts_no_further_phase() {
         "{:?}",
         outcome.error
     );
-    assert_eq!(source.plans("orders"), vec![(SNAPSHOT, Vec::new())]);
+    assert_eq!(source.plans("orders"), vec![(None, Vec::new())]);
 }
 
 #[tokio::test]
@@ -387,7 +387,7 @@ async fn a_report_refused_as_a_phase_ends_is_made_by_the_next_phase_s_commit() {
     assert_eq!(outcome.report.counters.acks.failed, 1);
     assert_eq!(
         source.plans("orders"),
-        vec![(SNAPSHOT, Vec::new()), snapshot_read(3), changes_read()]
+        vec![(None, Vec::new()), snapshot_read(3), changes_read()]
     );
     assert_eq!(
         crate::changes::rows("phases_refused", "orders"),
@@ -417,4 +417,101 @@ async fn cursors_still_owed_once_no_phase_follows_end_the_attempt_at_its_last_re
         crate::changes::rows("phases_refused_last", "orders"),
         expected(13, &stream_spec)
     );
+}
+
+/// A change stream with no snapshot: every plan names its first phase, 0, and starts its changes
+/// where the change source starts them once a snapshot is read; it records where each read of
+/// the changes starts.
+struct ChangesOnly {
+    inner: Arc<dyn Source>,
+    /// The snapshot partitions of the change source, which this stream never reads.
+    snapshot: u64,
+    /// Where the first plan starts the changes.
+    start: Mutex<Option<Cursor>>,
+    /// Where each read of the changes started.
+    reads: Mutex<Vec<Option<Cursor>>>,
+}
+
+impl Source for ChangesOnly {
+    fn check(&self) -> BoxFuture<'_, Result<()>> {
+        self.inner.check()
+    }
+
+    fn discover(&self) -> BoxFuture<'_, Result<Catalog>> {
+        self.inner.discover()
+    }
+
+    fn plan<'a>(
+        &'a self,
+        stream: &'a StreamName,
+        _state: &'a StreamState,
+    ) -> BoxFuture<'a, Result<PartitionPlan>> {
+        Box::pin(async move {
+            let read = StreamState {
+                partitions: (0..self.snapshot)
+                    .map(|index| {
+                        let id = PartitionId::parse(format!("snapshot-{index}"))
+                            .expect("a snapshot partition's id");
+                        (id, PartitionState::Done)
+                    })
+                    .collect(),
+                ..StreamState::default()
+            };
+            let mut plan = self.inner.plan(stream, &read).await?;
+            plan.phase = Some(SNAPSHOT);
+            let start = plan.starts.values().next().cloned();
+            self.start
+                .lock()
+                .get_or_insert_with(|| start.expect("the plan starts its changes"));
+            Ok(plan)
+        })
+    }
+
+    fn read(&self, request: ReadRequest, sink: PartitionSink) -> BoxFuture<'_, Result<()>> {
+        self.reads.lock().push(request.cursor.clone());
+        self.inner.read(request, sink)
+    }
+
+    fn committed<'a>(
+        &'a self,
+        stream: &'a StreamName,
+        cursors: &'a [(PartitionId, Cursor)],
+    ) -> BoxFuture<'a, Result<()>> {
+        self.inner.committed(stream, cursors)
+    }
+}
+
+#[tokio::test]
+async fn a_first_plan_naming_phase_zero_starts_its_partitions_where_it_says() {
+    // A stream whose state records no phase begins whichever phase its first plan names, 0 too.
+    let mut stream_spec = orders(&[]);
+    stream_spec.captured = 20;
+    let source = Arc::new(ChangesOnly {
+        inner: changes_of(14, std::slice::from_ref(&stream_spec)).await,
+        snapshot: stream_spec.snapshot_partitions,
+        start: Mutex::new(None),
+        reads: Mutex::new(Vec::new()),
+    });
+    let plan = pipeline(
+        "phases",
+        [stream("orders")
+            .read(ReadMode::Cdc)
+            .write(WriteMode::Append)],
+    );
+    let outcome = engine(commit_every(10_000))
+        .run(
+            plan,
+            Arc::clone(&source) as Arc<dyn Source>,
+            memory("phases_zero").await,
+        )
+        .await;
+    assert_eq!(
+        outcome.report.status,
+        RunStatus::Succeeded,
+        "{:?}",
+        outcome.error
+    );
+    let start = source.start.lock().clone();
+    assert!(start.is_some(), "the plan names a start");
+    assert_eq!(source.reads.lock().first().cloned(), Some(start));
 }

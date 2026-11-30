@@ -19,8 +19,8 @@ use crate::transform::stage::Stage;
 /// A phased stream's place in its phases.
 #[derive(Debug)]
 pub(crate) struct Phases {
-    /// The phase the stream reads.
-    pub(crate) phase: u16,
+    /// The phase the stream reads; none while its state records none and no plan named one.
+    pub(crate) phase: Option<u16>,
     /// The partitions the stream reads in its phase, by id, each with its index in the attempt.
     pub(crate) reading: BTreeMap<PartitionId, usize>,
     /// The committed position of each partition of the phase, as state records it.
@@ -34,10 +34,11 @@ pub(crate) struct Phases {
     pub(crate) template: Template,
 }
 
-/// A phase an attempt began: the entries of the phases before it, and where its partitions
-/// start.
-#[derive(Debug, Default)]
+/// A phase an attempt began: the phase, the entries of the phases before it, and where its
+/// partitions start.
+#[derive(Debug)]
 pub(crate) struct Begun {
+    pub(crate) phase: u16,
     pub(crate) stale: Vec<PartitionId>,
     pub(crate) starts: BTreeMap<PartitionId, Cursor>,
 }
@@ -152,7 +153,7 @@ impl Coordinator {
             return Ok(());
         };
         match planned.phase {
-            Some(next) if next != phases.phase => self.begin(stream, next, planned),
+            Some(next) if Some(next) != phases.phase => self.begin(stream, next, planned),
             _ => {
                 phases.settled = true;
                 run.named = named(&planned);
@@ -211,13 +212,18 @@ impl Coordinator {
             .with_code(codes::PHASE_UNEXPECTED)
             .with_stream(&run.name));
         }
-        let mut begun = phases.begun.take().unwrap_or_default();
-        begun
-            .stale
-            .extend(std::mem::take(&mut phases.committed).into_keys());
-        begun.starts.clone_from(&planned.starts);
-        phases.begun = Some(begun);
-        phases.phase = next;
+        let mut stale = phases
+            .begun
+            .take()
+            .map(|begun| begun.stale)
+            .unwrap_or_default();
+        stale.extend(std::mem::take(&mut phases.committed).into_keys());
+        phases.begun = Some(Begun {
+            phase: next,
+            stale,
+            starts: planned.starts.clone(),
+        });
+        phases.phase = Some(next);
         run.named = named(&planned);
         // The phase's partitions have ended, their ends committed: their places are free.
         self.retired
@@ -350,7 +356,7 @@ impl Coordinator {
             }
             let entry = StateEntry::Phase {
                 stream: stream.name.clone(),
-                phase: phases.phase,
+                phase: begun.phase,
             };
             changes.push(StateChange::Put(entry.to_record()));
         }

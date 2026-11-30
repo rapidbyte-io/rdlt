@@ -7,7 +7,7 @@ use std::num::NonZeroUsize;
 use tokio_util::sync::CancellationToken;
 
 use super::recording::{Budget, record};
-use super::{START_WINDOW, STOP_WINDOW, plan};
+use super::{START_WINDOW, STOP_WINDOW, placed, plan};
 use crate::catalog::{Catalog, StreamSpec};
 use crate::cursor::Cursor;
 use crate::sink::partition_channel;
@@ -53,28 +53,22 @@ async fn unbounded(
     let mut state = StreamState::default();
     for walked in 0..PHASES {
         let planned = bounded_call("plan", source.plan(name, &state)).await?;
-        let phase = planned.phase.unwrap_or(state.phase);
+        let phase = planned.phase.or(state.phase);
         if walked > 0 && phase == state.phase {
             break;
         }
-        let unbounded: Vec<_> = planned
-            .partitions
+        let placed = placed(&planned, &state);
+        let unbounded: Vec<_> = placed
             .iter()
-            .filter(|partition| partition.is_unbounded())
-            .map(|partition| {
-                (
-                    partition.clone(),
-                    planned.starts.get(partition.id()).cloned(),
-                )
-            })
+            .filter(|(partition, _)| partition.is_unbounded())
+            .cloned()
             .collect();
         if !unbounded.is_empty() {
             return Ok(unbounded);
         }
         let mut ended = BTreeMap::new();
-        for partition in &planned.partitions {
-            let start = planned.starts.get(partition.id()).cloned();
-            let read = record(source, (stream, partition), start, budget).await?;
+        for (partition, start) in placed {
+            let read = record(source, (stream, &partition), start, budget).await?;
             let end = match (read.checkpoints.last(), read.tail.is_empty()) {
                 (_, false) => Some(PartitionState::Done),
                 (Some(last), true) => Some(PartitionState::Cursor(last.clone())),

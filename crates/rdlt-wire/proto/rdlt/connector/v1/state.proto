@@ -39,8 +39,8 @@ message PartitionState {
 
 // A stream's committed state, as a source plans from it.
 message StreamState {
-  // The stream's phase.
-  uint32 phase = 1;
+  // The stream's phase; absent while state records none.
+  optional uint32 phase = 1;
   // Each partition's position, with distinct ids.
   repeated PartitionState partitions = 2;
   // The generation a full read fills, if one is in progress.

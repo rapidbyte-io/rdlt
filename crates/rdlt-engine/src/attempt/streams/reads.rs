@@ -102,8 +102,9 @@ fn unfinished(plan: &StreamPlan) -> Error {
 /// The partitions of a stream still to read, and its phase.
 #[derive(Debug, Default)]
 pub(super) struct Partitioned {
-    /// The phase they belong to.
-    pub(super) phase: u16,
+    /// The phase they belong to; none while the stream's state records none and its plan names
+    /// none.
+    pub(super) phase: Option<u16>,
     /// The committed positions of the phase's partitions.
     pub(super) committed: BTreeMap<PartitionId, PartitionState>,
     /// When the plan begins a new phase, the entries of the phases before it and where its
@@ -183,7 +184,8 @@ async fn partitions(
     let name = plan.name();
     let planned = plan_of(context.source.as_ref(), name, state).await?;
     let named = named(&planned);
-    if let Some(phase) = planned.phase.filter(|phase| *phase != state.phase) {
+    // A stream whose state records no phase begins whichever phase its plan names.
+    if let Some(phase) = planned.phase.filter(|phase| Some(*phase) != state.phase) {
         if plan.read_mode() != ReadMode::Cdc {
             return Err(Error::new(
                 ErrorKind::Source,
@@ -193,6 +195,7 @@ async fn partitions(
             .with_stream(name));
         }
         let begun = Begun {
+            phase,
             stale: state.partitions.keys().cloned().collect(),
             starts: planned.starts.clone(),
         };
@@ -205,7 +208,7 @@ async fn partitions(
             })
             .collect();
         return Ok(Partitioned {
-            phase,
+            phase: Some(phase),
             committed: BTreeMap::new(),
             begun: Some(begun),
             partitions,
