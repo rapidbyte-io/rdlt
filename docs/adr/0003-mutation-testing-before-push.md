@@ -29,6 +29,12 @@ same check on a CI runner.
   again, on whatever day, tests the mutants it failed on, and any four runs in a row that run
   their own quarter test every quarter. A mutant it finds is fixed the next day, and one a crate's
   `catching` packages missed adds the package that caught it.
+- A red scheduled night, the newest, opens the issue that tracks red nights, labelled `nightly`,
+  or comments on it where it is open, naming the run and its failed jobs. An older night, or a
+  re-run of one, leaves the issue alone. A green night does too: it tests another quarter, so it
+  says nothing of the red night's mutants. The pull request that fixes the red night closes the
+  issue by naming it (`Closes #<number>`); a red night that a re-run turns green is closed by
+  hand, with a link to the green run.
 - Mutants build with the `mutants` cargo profile: no debug info, dependencies optimised, and
   incremental builds, which make rebuilding per mutant cheap. `just mutants-diff` runs four jobs
   by default; the nightly runs two mutants at once on two test threads each, linked by mold.

@@ -21,7 +21,8 @@ holds it:
 - Dependencies are checked against advisories. A check of one of the repository's two lockfiles,
   run only when someone pushes a change, leaves the other lockfile and the days between pushes
   unchecked.
-- CI's token is read-only. In the environment of every build script the lint runs, it reaches
+- CI's tokens are read-only, but the nightly report's, which writes issues and runs nothing of
+  the repository. In the environment of every build script the lint runs, a token reaches
   whatever it can read.
 
 This record decides what holds each statement, and says where a check ends.
@@ -174,13 +175,17 @@ This record decides what holds each statement, and says where a check ends.
   maintenance is off, because Renovate cannot apply the wait to what cargo resolves, so
   transitive crates are updated by hand.
 - **Workflows hold the least they need.**
-  - The token can read the repository and nothing else, in every workflow, but the release's
-    `publish` job's, which reads nothing of it: it may mint identity tokens, with which it
-    attests the files it publishes and publishes them to PyPI by trusted publishing, and write
-    the attestations, and nothing else. It runs on a tag alone, in the `pypi` environment, and
-    builds nothing: it takes the files `files` checked, the release's nine, named for the tag's
-    version. A pull request that changes the release's workflow, or a run by hand, builds,
-    tries and checks those files and publishes none.
+  - The token can read the repository and nothing else, in every workflow, but in the nightly's
+    `report` job and the release's `publish` job. `report` reads nothing of the repository: its
+    token may read the run's jobs and write issues, with which the runner image's GitHub CLI,
+    unlocked, opens or comments on the issue that tracks red nights, as ADR 0003 says. Nights do
+    not overlap: a run waits for the one in flight, in the workflow's concurrency group.
+  - The release's `publish` job reads nothing of the repository either: it may mint identity
+    tokens, with which it attests the files it publishes and publishes them to PyPI by trusted
+    publishing, and write the attestations, and nothing else. It runs on a tag alone, in the
+    `pypi` environment, and builds nothing: it takes the files `files` checked, the release's
+    nine, named for the tag's version. A pull request that changes the release's workflow, or a
+    run by hand, builds, tries and checks those files and publishes none.
   - What the workflow says gates publishing only as far as it is the workflow that runs: a
     tag's run is the tagged commit's, which whoever may push a tag can change. What holds is
     outside the tree. PyPI's trusted publisher accepts only an identity token minted for

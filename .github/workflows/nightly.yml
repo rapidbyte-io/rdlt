@@ -11,9 +11,15 @@ on:
         default: ""
 
 # Every job's token can read the repository and nothing else, and no step has it in its
-# environment.
+# environment, but the report's: its token reads nothing of the repository, may read the run's
+# jobs and write issues, and its one step holds it.
 permissions:
   contents: read
+
+# One night at a time: a run that starts while another is in flight waits for it to end.
+concurrency:
+  group: nightly
+  cancel-in-progress: false
 
 env:
   # The mise release every job installs, and the SHA-256 of its binary on each runner's platform.
@@ -472,3 +478,52 @@ jobs:
           RDLT_REQUIRE_SYSTEM_PYTHON: "1"
           NEXTEST_TEST_THREADS: "2"
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=mold
+
+  # A red scheduled night, the newest, opens the issue that tracks red nights, labelled
+  # `nightly`, or comments on it where it is open, naming the run and its failed jobs. An older
+  # night, or a re-run of one, leaves the issue alone, and so does a green night, which tests
+  # another quarter of the mutants: the pull request that fixes the red night closes the issue by
+  # naming it. The job's token alone may write issues and read the run's jobs, and it runs nothing
+  # of the repository's: the runner image's GitHub CLI.
+  # `needs` lists every job of the workflow.
+  report:
+    needs: [advisories, sim-archive, sim-rate, sim-replay, sim, stress, soak, resident, python-matrix, sim-coverage, fuzz, kani, quint-verify, mutants]
+    if: ${{ !cancelled() && github.event_name == 'schedule' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      issues: write
+    steps:
+      - run: |
+          red=""
+          for result in $RESULTS; do [[ $result == success ]] || red=1; done
+          [[ -n $red ]] || exit 0
+          newest=$(gh run list --workflow nightly.yml --event schedule --limit 1 --json number \
+            --jq '.[0].number')
+          (( RUN_NUMBER >= newest )) || exit 0
+          title="The nightly run fails"
+          label="nightly"
+          # Creates the label, or sets it as it is where it is there already.
+          gh label create "$label" --force --color b60205 --description "A scheduled nightly run failed"
+          # The open issues' list, unlike a search, holds an issue opened a moment ago.
+          open=$(gh api "repos/${GH_REPO}/issues?state=open&labels=${label}&per_page=100" --jq \
+            "map(select(.pull_request == null and .user.login == \"github-actions[bot]\" and .title == \"$title\")) | first | .number // empty")
+          failed=$(gh run view "$RUN_ID" --json jobs --jq \
+            '[.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled") | .name] | join(", ")' \
+            || true)
+          said="[Run ${RUN_NUMBER}](${RUN_URL}) of ${SHA} fails: ${failed:-see the run}."
+          if [[ -n $open ]]; then
+            gh issue comment "$open" --body "$said"
+          else
+            kept="A green night leaves it open: the pull request that fixes the red night closes it, by \"Closes\" and this issue's number; a red night a re-run turns green is closed by hand, with a link to the green run."
+            gh issue create --title "$title" --label "$label" --body "$said $kept"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_NUMBER: ${{ github.run_number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
