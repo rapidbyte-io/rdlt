@@ -146,6 +146,12 @@ fn a_stream_read_in_full_twice_by_one_run_fails_the_seed_though_the_model_holds_
     // A run a reset raced reads the stream in full again once the reset ends its read.
     relaxed[index].raced = Some(0);
     check_completed(world, (&started, &succeeded, &relaxed), 0, seed);
+    // Once more, though the reset ended only one read: a copy no run asked for.
+    complete(world, &pipeline, (&name, 0), GenerationId(3));
+    let checked =
+        AssertUnwindSafe(|| check_completed(world, (&started, &succeeded, &relaxed), 0, seed));
+    let caught = std::panic::catch_unwind(checked);
+    assert!(caught.is_err(), "a raced read completed twice more passed");
 }
 
 /// A world registered as `name` with a stream written as `write` and read in full in every
