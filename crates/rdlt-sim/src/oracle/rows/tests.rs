@@ -1,11 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::AssertUnwindSafe;
 
-use rdlt_connector::{GenerationId, PipelineId, ReadMode};
+use rdlt_connector::{Epoch, GenerationId, PipelineId, ReadMode};
 use rdlt_engine::WriteMode;
 
 use super::{check_completed, groups, merged};
-use crate::destination::{complete, completions};
+use crate::destination::{complete, complete_by, completions};
 use crate::oracle::PIPELINES;
 use crate::rng::SplitMix64;
 use crate::seed::Seed;
@@ -190,21 +190,23 @@ fn copies(stream: &SimStream, phases: &[(usize, usize)]) -> BTreeMap<String, usi
 }
 
 #[test]
-fn a_stream_written_anew_holds_its_reads_each_as_the_stream_was_written_as_it_completed() {
+fn a_stream_written_anew_holds_its_reads_each_as_the_session_that_completed_it_wrote_it() {
     let seed = Seed::new(0);
-    // Completes `reads` full reads of `stream`, of the pipeline that loads it, in `phase`.
-    let completing = |world: &World, (index, name): (usize, &str), phase: usize, reads: u64| {
+    // Completes a full read of `stream`, of the pipeline that loads it, in `phase`, by the commit
+    // of a session of `epoch`.
+    let completing = |world: &World, (index, name): (usize, &str), phase: usize, epoch: u64| {
         let pipeline = PipelineId::parse(PIPELINES[index % world.workload.pipelines]).unwrap();
-        let first = u64::try_from(completions(world, name, phase)).unwrap();
-        let phased = 100 * u64::try_from(phase).unwrap();
-        for generation in first..first + reads {
-            complete(
-                world,
-                &pipeline,
-                (name, phase),
-                GenerationId(phased + generation),
-            );
-        }
+        let read = u64::try_from(completions(world, name, phase)).unwrap();
+        let generation = GenerationId(100 * u64::try_from(phase).unwrap() + read);
+        complete_by(world, &pipeline, (name, phase), (generation, Epoch(epoch)));
+    };
+    let anew = |write, epoch| Relaxed {
+        rewritten: Some(Rewritten {
+            phase: 1,
+            write,
+            epoch: Epoch(epoch),
+        }),
+        ..Relaxed::default()
     };
     // Appended in the first phase and once in the second, then replaced there.
     let (registered, index) = read_in_full("appended-then-replaced", WriteMode::Append);
@@ -212,16 +214,10 @@ fn a_stream_written_anew_holds_its_reads_each_as_the_stream_was_written_as_it_co
         registered.world(),
         &registered.world().workload.streams[index],
     );
-    completing(world, (index, &stream.name), 0, 1);
-    completing(world, (index, &stream.name), 1, 2);
-    let replaced = Relaxed {
-        rewritten: Some(Rewritten {
-            phase: 1,
-            write: WriteMode::Replace,
-            before: 1,
-        }),
-        ..Relaxed::default()
-    };
+    for (phase, epoch) in [(0, 1), (1, 2), (1, 3)] {
+        completing(world, (index, &stream.name), phase, epoch);
+    }
+    let replaced = anew(WriteMode::Replace, 2);
     let held = groups(world, (stream, replaced), 1, false, seed);
     assert_eq!(counted(&held), copies(stream, &[(1, 1)]));
     // Stopped short in the phase, a read in progress may have appended.
@@ -229,26 +225,20 @@ fn a_stream_written_anew_holds_its_reads_each_as_the_stream_was_written_as_it_co
     assert!(stopped.iter().all(|group| group.at_most));
     assert_eq!(counted(&stopped), copies(stream, &[(1, 2)]));
     drop(registered);
-    // Replaced in the first phase, then appended twice in the second, written anew before a read
-    // of it there completed, and so on what the first left.
+    // Replaced in the first phase, then appended twice in the second.
     let (registered, index) = read_in_full("replaced-then-appended", WriteMode::Replace);
     let (world, stream) = (
         registered.world(),
         &registered.world().workload.streams[index],
     );
-    completing(world, (index, &stream.name), 0, 1);
-    completing(world, (index, &stream.name), 1, 2);
-    let appended = |before| Relaxed {
-        rewritten: Some(Rewritten {
-            phase: 1,
-            write: WriteMode::Append,
-            before,
-        }),
-        ..Relaxed::default()
-    };
-    let held = groups(world, (stream, appended(0)), 1, false, seed);
+    for (phase, epoch) in [(0, 1), (1, 3), (1, 4)] {
+        completing(world, (index, &stream.name), phase, epoch);
+    }
+    // Written anew before a read of the phase completed, so on what the first left.
+    let held = groups(world, (stream, anew(WriteMode::Append, 2)), 1, false, seed);
     assert_eq!(counted(&held), copies(stream, &[(0, 1), (1, 2)]));
-    // Written anew once a replace of the phase had completed: its rows, and an append of them.
-    let held = groups(world, (stream, appended(1)), 1, false, seed);
+    // Written anew while the commit completing a replace of the phase, of a session as old as
+    // the switch, as a run it crashed leaves, was on its way: its rows, and an append of them.
+    let held = groups(world, (stream, anew(WriteMode::Append, 3)), 1, false, seed);
     assert_eq!(counted(&held), copies(stream, &[(1, 2)]));
 }

@@ -99,8 +99,9 @@ JSON exactness ADR 0026's.
     earlier run began left part way with rows of it landed, or from the next phase on where none
     does, as an operator changing its write mode would: a cycle begun in one way is then read again
     in the other, which must start anew. Once the stream's pipeline succeeds again its table holds,
-    of its full reads in the order they completed, each written as the stream was before the switch
-    or since, the rows of the last it replaced and a copy of each it appended after.
+    of its full reads in the order they completed, each written as the session whose commit
+    completed it wrote the stream (one no newer than the switch, as a crashed run's commit on its
+    way, as before it), the rows of the last it replaced and a copy of each it appended after.
   - Incremental reads of partitions that never end are polled, not followed, outside streaming
     worlds: each run reads the rows added since the last, each once.
   - JSON pushes are written as text, so any integer pushes exactly.

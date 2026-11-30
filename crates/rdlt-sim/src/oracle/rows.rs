@@ -11,7 +11,7 @@ use rdlt_connector::ReadMode;
 use rdlt_engine::WriteMode;
 
 use super::expected::{self, Chance};
-use crate::destination::completions;
+use crate::destination::{completions, completions_through};
 use crate::seed::Seed;
 use crate::workload::{Relaxed, Rewritten, Row, SimStream};
 use crate::world::World;
@@ -100,9 +100,10 @@ fn loaded(
 
 /// The rows the table of `stream`, written anew as `rewritten` says, holds by `phase`, as an
 /// operator left it (`relaxed`): the rows each phase it reads incrementally seals, once, and its
-/// full reads in the order they completed, each written as the stream then was: those before the
-/// switch as drawn, those since anew, a replace leaving its phase's rows alone and an append adding
-/// a copy of them; none before a reset with its tables.
+/// full reads in the order they completed, each written as the session whose commit completed it
+/// wrote the stream: those of sessions no newer than the switch's as drawn, those since anew, a
+/// replace leaving its phase's rows alone and an append adding a copy of them; none before a reset
+/// with its tables.
 ///
 /// Where the phase `stopped` short, a read in progress may have appended the phase's rows.
 fn rewritten(
@@ -120,7 +121,7 @@ fn rewritten(
         let completed = completions(world, &stream.name, done);
         let before = match done.cmp(&rewritten.phase) {
             Ordering::Less => completed,
-            Ordering::Equal => rewritten.before.min(completed),
+            Ordering::Equal => completions_through(world, &stream.name, done, rewritten.epoch),
             Ordering::Greater => 0,
         };
         for (reads, write) in [

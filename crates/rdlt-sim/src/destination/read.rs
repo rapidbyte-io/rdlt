@@ -1,10 +1,10 @@
 //! What the oracle reads from the store: published tables, committed cursors, completed full
 //! reads and the streams a pipeline's state records.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use rdlt_connector::{
-    NameMap, PartitionId, PartitionState, PipelineId, StateEntry, StateKey, StateRecord,
+    Epoch, NameMap, PartitionId, PartitionState, PipelineId, StateEntry, StateKey, StateRecord,
     StreamName, TablePath,
 };
 
@@ -96,8 +96,31 @@ pub fn completions(world: &World, stream: &str, phase: usize) -> usize {
         .pipelines
         .values()
         .filter_map(|pipeline| pipeline.completions.get(&key))
-        .map(BTreeSet::len)
+        .map(BTreeMap::len)
         .sum()
+}
+
+/// Distinct full reads of `stream` completed in `phase` by the commits of sessions no newer than
+/// `epoch`.
+pub(crate) fn completions_through(
+    world: &World,
+    stream: &str,
+    phase: usize,
+    epoch: Epoch,
+) -> usize {
+    let store = world.store.lock();
+    let key = (stream.to_owned(), phase);
+    store
+        .pipelines
+        .values()
+        .filter_map(|pipeline| pipeline.completions.get(&key))
+        .map(|completed| completed.values().filter(|at| **at <= epoch).count())
+        .sum()
+}
+
+/// The epoch of `pipeline`'s newest session.
+pub(crate) fn newest_epoch(world: &World, pipeline: &PipelineId) -> Epoch {
+    world.store.lock().epoch(pipeline)
 }
 
 /// Records that `pipeline` completed a full read of `stream` in `phase`, under `generation`, as a
@@ -109,10 +132,27 @@ pub(crate) fn complete(
     (stream, phase): (&str, usize),
     generation: rdlt_connector::GenerationId,
 ) {
+    complete_by(
+        world,
+        pipeline,
+        (stream, phase),
+        (generation, Epoch::default()),
+    );
+}
+
+/// Records that `pipeline`'s session of `epoch` completed a full read of `stream` in `phase`,
+/// under `generation`, as a commit completing it records.
+#[cfg(test)]
+pub(crate) fn complete_by(
+    world: &World,
+    pipeline: &PipelineId,
+    (stream, phase): (&str, usize),
+    (generation, epoch): (rdlt_connector::GenerationId, Epoch),
+) {
     let mut store = world.store.lock();
     let pipeline = store.pipelines.entry(pipeline.clone()).or_default();
     let completed = pipeline.completions.entry((stream.to_owned(), phase));
-    completed.or_default().insert(generation);
+    completed.or_default().insert(generation, epoch);
 }
 
 /// The receipt of `pipeline`'s last commit that landed, where one has.

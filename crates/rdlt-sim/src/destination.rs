@@ -34,10 +34,11 @@ pub use cells::{Cells, Stored};
 pub use read::completions;
 pub(crate) use read::{Published, published_table, table_paths};
 pub(crate) use read::{
-    committed_next, published_rows, reads_in_progress, reads_in_progress_of, records,
+    committed_next, completions_through, newest_epoch, published_rows, reads_in_progress,
+    reads_in_progress_of, records,
 };
 #[cfg(test)]
-pub(crate) use read::{complete, landed};
+pub(crate) use read::{complete, complete_by, landed};
 pub use store::Digest;
 use store::Staged;
 pub(crate) use store::Store;

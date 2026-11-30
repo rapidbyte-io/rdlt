@@ -1,7 +1,7 @@
 //! The destination's store: tables every pipeline shares, each pipeline's epoch, state and
 //! staging, and how a commit publishes into them.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use arrow_array::RecordBatch;
@@ -45,10 +45,11 @@ pub(super) struct PipelineStore {
     /// The receipt of the pipeline's last commit that landed.
     pub(super) landed: Option<Receipt>,
     pub(super) state: BTreeMap<String, StateRecord>,
-    /// The generations of full reads completed, by stream and the phase they completed in.
+    /// The generations of full reads completed, by stream and the phase they completed in, each
+    /// with the epoch of the session whose commit completed it.
     ///
     /// A run that read a stream twice would complete the same generation twice, and count once.
-    pub(super) completions: BTreeMap<(String, usize), BTreeSet<GenerationId>>,
+    pub(super) completions: BTreeMap<(String, usize), BTreeMap<GenerationId, Epoch>>,
 }
 
 #[derive(Debug)]
@@ -405,7 +406,10 @@ impl Store {
                             // The read that just completed is the newest in the list.
                             let key = (stream.to_string(), world.phase());
                             let newest = generations.last().copied();
-                            store.completions.entry(key).or_default().extend(newest);
+                            if let Some(newest) = newest {
+                                let completed = store.completions.entry(key).or_default();
+                                completed.entry(newest).or_insert(meta.key.epoch);
+                            }
                         }
                         Ok(_) => {}
                         Err(error) => world.violation(format!("unreadable state record: {error}")),

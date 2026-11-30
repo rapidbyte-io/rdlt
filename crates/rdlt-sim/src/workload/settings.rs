@@ -4,6 +4,7 @@
 #[cfg(test)]
 mod tests;
 
+use rdlt_connector::Epoch;
 use rdlt_engine::{Nested, OnUnsupported, SchemaPolicy, SchemaSettings, WriteMode};
 
 use crate::rng::SplitMix64;
@@ -60,8 +61,10 @@ pub struct Rewritten {
     pub phase: usize,
     /// How it is written from then on.
     pub write: WriteMode,
-    /// The full reads of it that had completed in the phase before, written as it was.
-    pub before: usize,
+    /// The epoch of its pipeline's newest session then: the full reads of it the commits of
+    /// sessions no newer completed were written as it was, those of a run it crashed among them,
+    /// whose commit was on its way, and the rest anew.
+    pub epoch: Epoch,
 }
 
 impl Level {
