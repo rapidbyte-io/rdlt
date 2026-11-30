@@ -14,7 +14,9 @@
 //! CPU time a gigabyte its runs moved: the bench's process's, and each connector process's; each
 //! in processes of their own also prints the share of each process's CPU time spent in user mode
 //! and its last run's readings.
-//! The bench lives beside the integration tests to serve connectors as they do.
+//! The bench lives beside the integration tests to serve connectors as they do. A debug build,
+//! which the smoke run of every bench builds, moves [`SHRINK`] times fewer of the passthrough's
+//! rows a batch.
 
 #![forbid(unsafe_code)]
 
@@ -61,6 +63,9 @@ use processes::{Placed, Processes};
 
 /// How long the connectors the bench spawned have to stop once it is done.
 const STOPPING: Duration = Duration::from_secs(20);
+/// How many times fewer rows a batch a debug build moves: the smoke run of every bench builds in
+/// debug, and runs every case there as release does, in less.
+const SHRINK: u32 = if cfg!(debug_assertions) { 10 } else { 1 };
 
 /// Which of a run's connectors are served.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -132,7 +137,7 @@ impl Frames {
 
     /// Batches and rows a batch.
     fn shape(self) -> (u32, u32) {
-        let (batches, rows) = (Cell::PAIRED.batches, Cell::PAIRED.rows);
+        let (batches, rows) = (Cell::PAIRED.batches, Cell::PAIRED.rows / SHRINK);
         match self {
             Self::Large => (batches, rows),
             Self::Small => (batches * 8, rows / 8),

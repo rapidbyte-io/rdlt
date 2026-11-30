@@ -2,7 +2,9 @@
 //! more cores.
 //!
 //! `RDLT_SHRED_CORPUS` names a JSON lines file to measure as one more corpus, such as the corpus
-//! of the comparison with the old engine (docs/perf/shred.md).
+//! of the comparison with the old engine (docs/perf/shred.md). Run as a test, as the smoke run of
+//! every bench runs it, each generated corpus is [`TESTED_BYTES`] and each column of JSON checked
+//! [`TESTED_JSON_ROWS`] rows.
 
 #![forbid(unsafe_code)]
 
@@ -18,8 +20,8 @@ use rdlt_engine::bench::{
 };
 use rdlt_engine::{Cores, Env, SystemEnv};
 
-/// Bytes of each cliff corpus run as a test: enough to cross several chunks.
-const TESTED_CLIFF_BYTES: usize = 4 << 20;
+/// Bytes of each generated corpus run as a test: enough to cross several chunks.
+const TESTED_BYTES: usize = 4 << 20;
 /// Rows of each column of JSON checked when timed.
 const JSON_ROWS: usize = 100_000;
 /// Rows of each column of JSON checked as a test.
@@ -30,10 +32,15 @@ fn timed() -> bool {
     std::env::args().any(|arg| arg == "--bench")
 }
 
+/// Bytes of each generated corpus: [`CORPUS_BYTES`] when timed, [`TESTED_BYTES`] as a test.
+fn corpus_bytes() -> usize {
+    if timed() { CORPUS_BYTES } else { TESTED_BYTES }
+}
+
 fn single_core(c: &mut Criterion) {
     let mut corpora: Vec<(String, Vec<Bytes>)> = Corpus::SHREDDED
         .into_iter()
-        .map(|corpus| (corpus.name(), corpus.pushes(CORPUS_BYTES)))
+        .map(|corpus| (corpus.name(), corpus.pushes(corpus_bytes())))
         .collect();
     if let Ok(path) = std::env::var("RDLT_SHRED_CORPUS") {
         let file = std::fs::read_to_string(path).expect("RDLT_SHRED_CORPUS names a readable file");
@@ -67,15 +74,10 @@ fn single_core(c: &mut Criterion) {
     reason = "each corpus's passes are printed beside criterion's times"
 )]
 fn cliffs(c: &mut Criterion) {
-    let corpus_bytes = if timed() {
-        CORPUS_BYTES
-    } else {
-        TESTED_CLIFF_BYTES
-    };
     let mut group = c.benchmark_group("shred_cliffs");
     group.sample_size(10);
     for corpus in Corpus::CLIFFS {
-        let pushes = corpus.pushes(corpus_bytes);
+        let pushes = corpus.pushes(corpus_bytes());
         let bytes: usize = pushes.iter().map(Bytes::len).sum();
         group.throughput(Throughput::Bytes(u64::try_from(bytes).unwrap_or(u64::MAX)));
         let mut counted = false;
@@ -107,7 +109,7 @@ fn cliffs(c: &mut Criterion) {
     reason = "criterion reports times; each pool's threads are printed beside them"
 )]
 fn many_cores(c: &mut Criterion) {
-    let pushes = Corpus::Nested.pushes(CORPUS_BYTES);
+    let pushes = Corpus::Nested.pushes(corpus_bytes());
     let bytes: usize = pushes.iter().map(Bytes::len).sum();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
@@ -162,7 +164,7 @@ fn arrow_json_fast_path(c: &mut Criterion) {
     let mut group = c.benchmark_group("fast_path");
     group.sample_size(10);
     for (corpus, schema) in [(Corpus::FlatNarrow, narrow), (Corpus::Wide(columns), wide)] {
-        let pushes = corpus.pushes(CORPUS_BYTES);
+        let pushes = corpus.pushes(corpus_bytes());
         let bytes: usize = pushes.iter().map(Bytes::len).sum();
         group.throughput(Throughput::Bytes(u64::try_from(bytes).unwrap_or(u64::MAX)));
         group.bench_function(BenchmarkId::new("shredder", corpus.name()), |b| {
@@ -208,7 +210,7 @@ fn decode(pushes: &[Bytes], schema: &SchemaRef) -> usize {
 /// keyed roots, a merge's, hash their key, and keyless ones carry their positions, from which
 /// lowering builds their ids.
 fn normalizing(c: &mut Criterion) {
-    let pushes = Corpus::WithArrays.pushes(CORPUS_BYTES);
+    let pushes = Corpus::WithArrays.pushes(corpus_bytes());
     let bytes: usize = pushes.iter().map(Bytes::len).sum();
     let mut group = c.benchmark_group("normalize");
     group.sample_size(10);
