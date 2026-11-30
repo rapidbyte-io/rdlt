@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use rdlt_connector::{PartitionId, PipelineId, ReadMode, StreamName};
 use rdlt_engine::WriteMode;
 
+use super::rows::still_left;
 use super::{PIPELINES, Simulation};
 use crate::destination::{
     committed_next, completions, completions_through, newest_epoch, reads_in_progress_of,
@@ -18,7 +19,7 @@ use crate::destination::{
 use crate::reached::Reach;
 use crate::rng::SplitMix64;
 use crate::seed::Seed;
-use crate::workload::{PHASES, Rewritten, SimStream, Workload};
+use crate::workload::{PHASES, Rewritten, SimStream, Switch, Workload};
 
 /// What the draw of the streams an operator writes anew mixes into the seed: "rewrite" in ASCII.
 const REWRITE: u64 = 0x0072_6577_7269_7465;
@@ -42,8 +43,7 @@ pub(super) struct Rewriting {
     /// The streams it writes anew, by index.
     pub(super) drawn: BTreeMap<usize, Rewrite>,
     /// Where it wrote a stream anew while a read its runs began was left part way: the phase, the
-    /// stream, by index, the full reads of it completed in the phase then, and the path it reaches
-    /// once its phase is checked exactly.
+    /// stream, by index, and the path it reaches once its phase is checked exactly.
     left: Vec<Left>,
 }
 
@@ -52,7 +52,6 @@ pub(super) struct Rewriting {
 struct Left {
     phase: usize,
     index: usize,
-    completed: usize,
     reach: Reach,
 }
 
@@ -114,23 +113,23 @@ impl Simulation {
             let pipeline = PipelineId::parse(PIPELINES[index % self.world.workload.pipelines])
                 .expect("valid pipeline id");
             relaxed.rewritten = Some(Rewritten {
-                phase,
+                switch: Switch {
+                    phase,
+                    epoch: newest_epoch(&self.world, &pipeline),
+                    completed: completions(&self.world, &stream.name, phase),
+                },
                 write: rewrite.write,
-                epoch: newest_epoch(&self.world, &pipeline),
             });
             rewritten.push(index % self.world.workload.pipelines);
-            if left {
-                let reach = match rewrite.write {
-                    WriteMode::Replace => Reach::AppendedThenReplaced,
-                    _ => Reach::ReplacedThenAppended,
-                };
-                self.rewriting.left.push(Left {
-                    phase,
-                    index,
-                    completed: completions(&self.world, &stream.name, phase),
-                    reach,
-                });
-            }
+            let reach = match rewrite.write {
+                WriteMode::Replace => Reach::AppendedThenReplaced,
+                _ => Reach::ReplacedThenAppended,
+            };
+            self.rewriting.left.push(Left {
+                phase,
+                index,
+                reach,
+            });
         }
         rewritten
     }
@@ -152,11 +151,10 @@ impl Simulation {
             let Some(rewritten) = self.relaxed[left.index].rewritten else {
                 continue;
             };
-            let before = completions_through(&self.world, name, phase, rewritten.epoch);
+            let before = completions_through(&self.world, name, phase, rewritten.switch.epoch);
             let since = completions(&self.world, name, phase) - before;
-            let still_left = before == left.completed;
             let exact = left.reach == Reach::ReplacedThenAppended || since == 1;
-            if !stopped && still_left && exact {
+            if !stopped && still_left(&self.world, name, rewritten.switch) && exact {
                 self.world.reach(left.reach);
             }
         }

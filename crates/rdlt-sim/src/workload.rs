@@ -19,7 +19,7 @@ pub use combination::{Combination, End, Ends, REWRITES, SWEPT, unreached, unrewr
 pub(crate) use reshaping::{CONSTANT, CONSTANT_COLUMN, LISTED, MASK_KEY, REDACTION, TWICE_COLUMN};
 pub use reshaping::{Masked, Reshaping};
 use settings::resolve;
-pub use settings::{Level, Relaxed, Resolved, Rewritten};
+pub use settings::{Level, Relaxed, Resolved, Rewritten, Switch};
 
 use crate::rng::SplitMix64;
 use crate::swarm::{EXCLUDE, Features, RESHAPE};

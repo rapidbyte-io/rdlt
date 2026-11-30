@@ -57,14 +57,26 @@ pub struct Relaxed {
 /// replaced.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rewritten {
-    /// The phase it was written anew in.
-    pub phase: usize,
+    /// Where it was written anew: the full reads of it the commits of sessions no newer than the
+    /// switch completed were written as it was, those of a run it crashed among them, whose commit
+    /// was on its way, and the rest anew.
+    pub switch: Switch,
     /// How it is written from then on.
     pub write: WriteMode,
-    /// The epoch of its pipeline's newest session then: the full reads of it the commits of
-    /// sessions no newer completed were written as it was, those of a run it crashed among them,
-    /// whose commit was on its way, and the rest anew.
+}
+
+/// Where an operator switched how a stream its runs read in full is read or written, once a run
+/// had left a full read of it part way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Switch {
+    /// The phase.
+    pub phase: usize,
+    /// The epoch of its pipeline's newest session then: a commit lands only while its session is
+    /// the newest, so those of sessions no newer landed before any made after the switch.
     pub epoch: Epoch,
+    /// The full reads of the stream completed in the phase then: where the sessions no newer than
+    /// the switch completed no more, the read it found left part way stayed so.
+    pub completed: usize,
 }
 
 impl Level {

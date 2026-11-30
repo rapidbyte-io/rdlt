@@ -4,13 +4,13 @@ use std::panic::AssertUnwindSafe;
 use rdlt_connector::{Epoch, GenerationId, PipelineId, ReadMode};
 use rdlt_engine::WriteMode;
 
-use super::{check_completed, groups, merged};
+use super::{Landed, check_completed, groups, landed, left_anew, merged};
 use crate::destination::{complete, complete_by, completions};
 use crate::oracle::PIPELINES;
 use crate::rng::SplitMix64;
 use crate::seed::Seed;
 use crate::swarm::Features;
-use crate::workload::{PHASES, Relaxed, Rewritten, SimStream, Workload};
+use crate::workload::{PHASES, Relaxed, Rewritten, SimStream, Switch, Workload};
 use crate::world::{Registered, World};
 
 /// A merge stream whose partitions share keys, with rows in more than one partition.
@@ -208,9 +208,12 @@ fn a_stream_written_anew_holds_its_reads_each_as_the_session_that_completed_it_w
     };
     let anew = |write, epoch| Relaxed {
         rewritten: Some(Rewritten {
-            phase: 1,
+            switch: Switch {
+                phase: 1,
+                epoch: Epoch(epoch),
+                completed: 0,
+            },
             write,
-            epoch: Epoch(epoch),
         }),
         ..Relaxed::default()
     };
@@ -247,4 +250,57 @@ fn a_stream_written_anew_holds_its_reads_each_as_the_session_that_completed_it_w
     // the switch, as a run it crashed leaves, was on its way: its rows, and an append of them.
     let held = groups(world, (stream, anew(WriteMode::Append, 3)), 1, false, seed);
     assert_eq!(counted(&held), copies(stream, &[(1, 2)]));
+}
+
+#[test]
+fn a_read_left_part_way_the_other_way_lands_beside_the_reads_only_where_the_runs_left_it() {
+    // Appended from the second phase's newest session, the 2nd, after a read it completed.
+    let switched = Relaxed {
+        rewritten: Some(Rewritten {
+            switch: Switch {
+                phase: 1,
+                epoch: Epoch(2),
+                completed: 1,
+            },
+            write: WriteMode::Append,
+        }),
+        ..Relaxed::default()
+    };
+    // In a world registered as `name`, completes a read of the stream in phase 1 by each session of
+    // `epochs` in turn; the copies `landed` has since the `snapshot`-th read, if any, and whether
+    // the runs since left a read the other way.
+    let landing = |name: &str, epochs: &[u64], snapshot: Option<usize>| {
+        let (registered, index) = read_in_full(name, WriteMode::Replace);
+        let world = registered.world();
+        let stream = &world.workload.streams[index];
+        let pipeline = PipelineId::parse(PIPELINES[index % world.workload.pipelines]).unwrap();
+        let mut relaxed = vec![Relaxed::default(); world.workload.streams.len()];
+        relaxed[index] = switched;
+        let mut since = None;
+        for (read, epoch) in epochs.iter().enumerate() {
+            if snapshot == Some(read) {
+                since = Some(Landed::now(world, &relaxed, 1));
+            }
+            let generation = GenerationId(u64::try_from(read).unwrap());
+            complete_by(
+                world,
+                &pipeline,
+                (&stream.name, 1),
+                (generation, Epoch(*epoch)),
+            );
+        }
+        let rows = stream.all_rows(1).len();
+        let copies = landed(world, (index, switched), 1, false, since.as_ref()).len() / rows;
+        (
+            copies,
+            left_anew(world, (index, switched), 1, since.as_ref()),
+        )
+    };
+    // The reads completed, and the read the switch found left.
+    assert_eq!(landing("left-anew", &[1, 3], None), (3, true));
+    // Since the switch, the reads completed alone: the runs before it left the read.
+    assert_eq!(landing("left-before", &[1, 3, 4], Some(2)), (1, false));
+    // A commit of the switch's session on its way completed the read it found left, landing
+    // before any of a newer session.
+    assert_eq!(landing("left-completed", &[1, 2, 3], None), (3, false));
 }

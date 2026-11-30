@@ -319,7 +319,7 @@ impl Simulation {
             for (stream, relaxed) in streams {
                 if relaxed
                     .rewritten
-                    .is_none_or(|rewritten| rewritten.phase > 0)
+                    .is_none_or(|rewritten| rewritten.switch.phase > 0)
                 {
                     self.world.reach_combination(&stream.name);
                 }
@@ -508,7 +508,7 @@ fn check_discards(
         // other way and then left, which a report counts beside the reads the phase completed.
         let complete = world.workload.features.reports_complete()
             && !stopped
-            && relaxed.rewritten.map(|rewritten| rewritten.phase) != Some(phase);
+            && !rows::left_anew(world, (index, *relaxed), phase, landed);
         let counted = reports
             .iter()
             .filter_map(|report| report.streams.get(&stream.name))

@@ -13,7 +13,7 @@ use rdlt_engine::WriteMode;
 use super::expected::{self, Chance};
 use crate::destination::{completions, completions_through};
 use crate::seed::Seed;
-use crate::workload::{Relaxed, Rewritten, Row, SimStream};
+use crate::workload::{Relaxed, Rewritten, Row, SimStream, Switch};
 use crate::world::World;
 
 /// Rows a table must hold `count` times in all, any of `rows` each time, or where `at_most`, no
@@ -119,9 +119,11 @@ fn rewritten(
             continue;
         }
         let completed = completions(world, &stream.name, done);
-        let before = match done.cmp(&rewritten.phase) {
+        let before = match done.cmp(&rewritten.switch.phase) {
             Ordering::Less => completed,
-            Ordering::Equal => completions_through(world, &stream.name, done, rewritten.epoch),
+            Ordering::Equal => {
+                completions_through(world, &stream.name, done, rewritten.switch.epoch)
+            }
             Ordering::Greater => 0,
         };
         for (reads, write) in [
@@ -215,8 +217,8 @@ impl Landed {
 /// where there is none, as an operator left it (`relaxed`), each as often: every row of each full
 /// read completed since, and those its incremental reads sealed since.
 ///
-/// Where the phase `stopped` short, a full read may be in progress too, and where an operator wrote
-/// the stream anew in it, a read its runs began the other way and left, each beside the other.
+/// Where the phase `stopped` short, a full read may be in progress too, and where its runs since
+/// left a read part way the other way ([`left_anew`]), that read, each beside the other.
 pub(super) fn landed(
     world: &World,
     (index, relaxed): (usize, Relaxed),
@@ -228,8 +230,8 @@ pub(super) fn landed(
     if stream.reads[phase] == ReadMode::Full {
         let completed = before.map_or(0, |landed| landed.completed[index]);
         let copies = completions(world, &stream.name, phase).saturating_sub(completed);
-        let rewritten = relaxed.rewritten.map(|rewritten| rewritten.phase);
-        let copies = copies + usize::from(stopped) + usize::from(rewritten == Some(phase));
+        let left = left_anew(world, (index, relaxed), phase, before);
+        let copies = copies + usize::from(stopped) + usize::from(left);
         return std::iter::repeat_n(stream.all_rows(phase), copies)
             .flatten()
             .collect();
@@ -249,6 +251,29 @@ pub(super) fn landed(
             rows.iter().cloned()
         })
         .collect()
+}
+
+/// Whether the runs of `phase` since what had landed `before`, or in all of it where there is
+/// none, left a read of `world`'s stream `index` part way the other way, as an operator left it
+/// (`relaxed`): it was written anew since, and the read it found left part way stayed so.
+pub(super) fn left_anew(
+    world: &World,
+    (index, relaxed): (usize, Relaxed),
+    phase: usize,
+    before: Option<&Landed>,
+) -> bool {
+    let Some(rewritten) = relaxed.rewritten else {
+        return false;
+    };
+    let earlier = before.is_some_and(|landed| landed.relaxed[index].rewritten.is_some());
+    let stream = &world.workload.streams[index].name;
+    rewritten.switch.phase == phase && !earlier && still_left(world, stream, rewritten.switch)
+}
+
+/// Whether the full read of `stream` an operator found left part way as it made `switch` stayed
+/// so once the switch's sessions were over: no commit of theirs on its way then completed it.
+pub(super) fn still_left(world: &World, stream: &str, switch: Switch) -> bool {
+    completions_through(world, stream, switch.phase, switch.epoch) == switch.completed
 }
 
 /// The rows of `stream` that land in `phase`, as an operator left it (`relaxed`), each once:
