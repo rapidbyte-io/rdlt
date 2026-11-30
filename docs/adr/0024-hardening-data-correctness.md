@@ -95,13 +95,15 @@ JSON exactness ADR 0026's.
     hold as the model has them, an operator then resets it with its tables, as the refusal says,
     and its next read loads every row from its beginning, once; otherwise the phase stops short.
   - One stream in two that is read in full from a phase on, appended or replaced, is written the
-    other way in that phase, drawn apart, before the first of its runs that finds a full read an
-    earlier run began left part way with rows of it landed, or from the next phase on where none
-    does, as an operator changing its write mode would: a cycle begun in one way is then read again
-    in the other, which must start anew. Once the stream's pipeline succeeds again its table holds,
-    of its full reads in the order they completed, each written as the session whose commit
-    completed it wrote the stream (one no newer than the switch, as a crashed run's commit on its
-    way, as before it), the rows of the last it replaced and a copy of each it appended after.
+    other way, drawn apart, before the first run of that phase or a later one that finds a full read
+    an earlier run began left part way with rows of it landed, as an operator changing its write
+    mode would, and never where none does: a cycle begun in one way is then read again in the other,
+    which must start anew. Once the stream's pipeline succeeds again its table holds, of its full
+    reads in the order they completed, each written as the session whose commit completed it wrote
+    the stream, the rows of the last it replaced and a copy of each it appended after. Since a
+    commit lands only while its session is the pipeline's newest, the reads that sessions no newer
+    than the switch completed, a crashed run's commit on its way among them, land first and were
+    written the old way.
   - Incremental reads of partitions that never end are polled, not followed, outside streaming
     worlds: each run reads the rows added since the last, each once.
   - JSON pushes are written as text, so any integer pushes exactly.

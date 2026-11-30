@@ -1,7 +1,7 @@
 //! Streams an operator writes anew part way: a stream its runs append from full reads is written
-//! as a replace, and one they replace is appended, in a drawn phase, once a run of it has left a
-//! full read part way, so the engine meets a cycle begun in one write mode and read again in
-//! another.
+//! as a replace, and one they replace is appended, in a drawn phase or a later one, once a run has
+//! left a full read of it part way, so the engine meets a cycle begun in one write mode and read
+//! again in another.
 
 #[cfg(test)]
 mod tests;
@@ -30,7 +30,7 @@ const REWRITTEN_PER_MILLE: u64 = 500;
 /// When and how an operator writes a stream anew.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Rewrite {
-    /// The phase it is written anew in, or from the next one's first run on.
+    /// The first phase it may be written anew in.
     pub(super) phase: usize,
     /// How it is written from then on.
     pub(super) write: WriteMode,
@@ -58,8 +58,8 @@ struct Left {
 
 /// The streams of the world `seed`, of `workload`, an operator writes anew, drawn from a generator
 /// of their own, so every other draw of the seed is as it was: each stream draws alike whatever it
-/// is, and one in two that is read in full from the drawn phase on is written anew in it, as a
-/// replace where it appends and as an append where it replaces.
+/// is, and one in two that is read in full from the drawn phase on is written anew in it or a later
+/// one, as a replace where it appends and as an append where it replaces.
 pub(super) fn rewriting(seed: Seed, workload: &Workload) -> Rewriting {
     let mut rng = SplitMix64::new(seed.value() ^ REWRITE);
     let mut rewriting = Rewriting::default();
@@ -88,11 +88,10 @@ fn rewritten_as(stream: &SimStream, phase: usize) -> Option<WriteMode> {
 }
 
 impl Simulation {
-    /// Writes anew, before a run of `phase`, each stream drawn to be written anew in it whose full
-    /// read an earlier run of it began is left part way with rows of it landed, noting it for the
-    /// phase's check, and each drawn for an earlier phase that no run left so; the pipelines, by
-    /// index, of the streams it writes anew now, which must succeed again for their tables to hold
-    /// what the model has them hold.
+    /// Writes anew, before a run of `phase`, each stream drawn to be written anew in it or an
+    /// earlier phase whose full read an earlier run began is left part way with rows of it landed,
+    /// noting it for the phase's check; the pipelines, by index, of the streams it writes anew now,
+    /// which must succeed again for their tables to hold what the model has them hold.
     pub(super) fn rewrite(&mut self, phase: usize) -> Vec<usize> {
         let mut rewritten = Vec::new();
         for (&index, rewrite) in &self.rewriting.drawn {
@@ -109,7 +108,7 @@ impl Simulation {
                 committed_next(&self.world, &name, &id).is_some_and(|next| next > 0)
             });
             let left = landed && reads_in_progress_of(&self.world, &name);
-            if phase == rewrite.phase && !left {
+            if !left {
                 continue;
             }
             let pipeline = PipelineId::parse(PIPELINES[index % self.world.workload.pipelines])

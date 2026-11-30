@@ -39,9 +39,9 @@ use crate::reached::{Reach, Reached};
 /// A shorter sweep, as the simulation recipe's and the coverage run's of a thousand seeds, is held
 /// to none: the rarest combination is reached about five times in a thousand seeds, so a change to
 /// the draws would miss one about once in 95, where 2500 seeds miss one about once in two hundred
-/// thousand. Each way of [`REWRITES`] is reached about 50 and 85 times in 2500 seeds, and at least
-/// 19 and 42 times by what the seeds replayed to measure it bound, so a sweep that long misses
-/// one under once in a hundred million: [`unrewritten`] holds it to them too.
+/// thousand. Each way of [`REWRITES`] is reached about 60 times in 2500 seeds, and at least 26
+/// and 28 times by what the seeds replayed to measure it bound, so a sweep that long misses one
+/// under once in a hundred billion: [`unrewritten`] holds it to them too.
 pub const SWEPT: usize = 2500;
 
 /// How a stream is read and written, as a sweep reaches it.

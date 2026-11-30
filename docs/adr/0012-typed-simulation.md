@@ -36,8 +36,8 @@ every stored cell by type.
   pull-request and nightly shard and `just ci`'s, fails, naming each, where its checks held none of
   a listed combination, which it misses after a change to the draws about once in two hundred
   thousand, or none of a stream written anew either way part way (ADR 0024), which it reaches about
-  50 and 85 times, at least 19 and 42 times as the seeds replayed to measure it bound it, and so
-  misses under once in a hundred million. A stream refused `cursor_missing` where its rows read
+  60 times each way, at least 26 and 28 times as the seeds replayed to measure it bound it, and so
+  misses under once in a hundred billion. A stream refused `cursor_missing` where its rows read
   again would not hold, so that the phase stops short (ADR 0024), counts its combination as held,
   its first phase held exactly and the stopped one at most, as the stop decides: else only the
   streams whose rows hold when read again would reach it. A sweep of 1 000 seeds, where the rarest
