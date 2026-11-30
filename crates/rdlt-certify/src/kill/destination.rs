@@ -95,10 +95,10 @@ async fn loaded(
             tables.len()
         )));
     };
-    let batches = probe
-        .published(table)
-        .await
-        .map_err(|error| format!("reading back table `{}` failed: {error}", table.name))?;
+    let batches = probe.published(table).await.map_err(|error| {
+        let described = crate::connect::described(&error);
+        format!("reading back table `{}` failed: {described}", table.name)
+    })?;
     every_row_once(&batches).map_err(|fault| Violation(fault.to_string()))?;
     Ok(Loaded::Kept(Proof::of(&kills)))
 }

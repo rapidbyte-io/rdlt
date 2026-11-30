@@ -4,11 +4,11 @@
 use rdlt_certify::{Outcome, Probe, Target, certify_destination, certify_source};
 use rdlt_connector::serve::Served;
 use rdlt_connector::{
-    BoxFuture, Capabilities, Catalog, CommitMeta, ConnectContext, ConnectorSpec, Cursor,
-    Destination, DestinationFactory, DestinationSession, DestinationWriter, OpenContext,
-    OpenedSession, PartitionId, PartitionPlan, PartitionSink, ReadRequest, Receipt, SegmentSet,
-    Source, SourceFactory, StreamName, StreamState, TableChange, TableRef, WriteModes,
-    destination_factory, source_factory,
+    BoxFuture, Capabilities, Catalog, CommitMeta, ConnectContext, ConnectorError,
+    ConnectorErrorKind, ConnectorSpec, Cursor, Destination, DestinationFactory, DestinationSession,
+    DestinationWriter, OpenContext, OpenedSession, PartitionId, PartitionPlan, PartitionSink,
+    ReadRequest, Receipt, SegmentSet, Source, SourceFactory, StreamName, StreamState, TableChange,
+    TableRef, WriteModes, destination_factory, source_factory,
 };
 use rdlt_connector_reference::{ChangesSource, GeneratorSource, MemoryDestination, published};
 use serde_json::json;
@@ -323,6 +323,20 @@ impl Probe for MemoryProbe {
     }
 }
 
+/// A probe whose every read-back fails, for a cause the error carries apart from its message.
+struct Unreadable;
+
+impl Probe for Unreadable {
+    fn published<'a>(
+        &'a self,
+        _table: &'a TableRef,
+    ) -> BoxFuture<'a, rdlt_connector::Result<Vec<arrow_array::RecordBatch>>> {
+        let cause = std::io::Error::other("the store is sealed for the night");
+        let error = ConnectorError::new(ConnectorErrorKind::Transient, "the read-back failed");
+        Box::pin(async move { Err(error.with_source(cause)) })
+    }
+}
+
 fn failed(outcome: Option<&Outcome>) -> bool {
     matches!(outcome, Some(Outcome::Failed(_)))
 }
@@ -400,6 +414,21 @@ async fn a_chosen_kill_seed_is_the_one_a_failure_reports() {
         panic!("K-DESTINATION did not fail: {report}");
     };
     assert!(reason.contains("kill seed 4242"), "{reason}");
+}
+
+#[tokio::test]
+async fn a_read_back_that_fails_after_the_kills_says_why_in_k_destination() {
+    let target =
+        Target::served(Served::new().with_destination(destination_factory::<MemoryDestination>()));
+    let config = json!({ "store": "certify_unreadable" });
+    let report = certify_destination(&target, config, &Unreadable).await;
+    let Some(Outcome::Failed(reason)) = report.outcome("K-DESTINATION") else {
+        panic!("K-DESTINATION did not fail: {report}");
+    };
+    assert!(
+        reason.contains("the store is sealed for the night"),
+        "{reason}"
+    );
 }
 
 #[tokio::test]

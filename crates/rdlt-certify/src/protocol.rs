@@ -77,9 +77,9 @@ const CLAUSE_TIME: Duration = Duration::from_secs(30);
 pub(crate) struct Violation(pub(crate) String);
 
 impl Violation {
-    /// The violation `error` describes.
-    pub(crate) fn of(error: impl std::fmt::Display) -> Self {
-        Self(error.to_string())
+    /// The violation `error` and each of its causes describe.
+    pub(crate) fn of(error: impl std::error::Error) -> Self {
+        Self(crate::connect::described(&error))
     }
 }
 

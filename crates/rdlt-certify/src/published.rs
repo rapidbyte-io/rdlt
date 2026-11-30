@@ -48,7 +48,7 @@ pub async fn read_back<'a>(
     let failed = match handshaken(target, &config).await {
         Ok((_, false)) => return None,
         Ok((_, true)) => None,
-        Err(error) => Some(error.to_string()),
+        Err(error) => Some(crate::connect::described(&error)),
     };
     Some(ReadBackProbe {
         target,

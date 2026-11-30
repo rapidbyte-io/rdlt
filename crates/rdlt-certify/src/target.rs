@@ -323,12 +323,6 @@ impl Target {
 
     /// A fresh raw connection to the connector, and a witness to how it ends when spawned.
     async fn witnessed(&self) -> Result<(Box<dyn Stream>, Option<Witness>), ConnectorError> {
-        let unreachable = |error: &dyn std::fmt::Display| {
-            ConnectorError::new(
-                ConnectorErrorKind::Transient,
-                format!("the connector could not be reached: {error}"),
-            )
-        };
         match &self.reach {
             Reach::Connected(connect) => {
                 let deadline = self.options.deadlines.connect;
@@ -336,14 +330,14 @@ impl Target {
                 let opened = opened.unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into()));
                 opened
                     .map(|wire| (wire, None))
-                    .map_err(|error| unreachable(&error))
+                    .map_err(|error| self.unreached(error))
             }
             Reach::Spawned { local, reference } => {
                 let local = local.clone().redactions(self.redactions.clone());
                 let wire = local
                     .wire(&self.held_to(reference))
                     .await
-                    .map_err(|error| unreachable(&error))?;
+                    .map_err(|error| self.unreached(error))?;
                 self.hold_digest(wire.digest());
                 let witness = wire.witness();
                 Ok((Box::new(wire) as Box<dyn Stream>, witness))
@@ -352,8 +346,20 @@ impl Target {
                 .wire(reference)
                 .await
                 .map(|wire| (Box::new(wire) as Box<dyn Stream>, None))
-                .map_err(|error| unreachable(&error)),
+                .map_err(|error| self.unreached(error)),
         }
+    }
+
+    /// The error of a connection `error` kept from being made: `error` and each of its causes,
+    /// a placement's refusal with the words of the check that refused it, scrubbed of what the
+    /// connector was sent before they are shown.
+    fn unreached(&self, error: impl std::error::Error + Send + Sync + 'static) -> ConnectorError {
+        ConnectorError::new(
+            ConnectorErrorKind::Transient,
+            "the connector could not be reached",
+        )
+        .with_source(error)
+        .received(&|text| self.redactions.scrubbed(text))
     }
 
     /// How every connection runs, but the kill clauses' and `S-BARRIER`'s.
