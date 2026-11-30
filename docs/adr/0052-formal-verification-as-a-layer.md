@@ -368,12 +368,16 @@ A formal layer is added to the layers of its class, never in place of one.
 
 ### Where they run
 
-- `just ready` runs `just formal-diff`: Kani's proofs of each crate the change touches that
-  holds any, and `just quint` when it touches `specs/`; both in full when it touches `mise.toml`,
-  `mise.lock`, the justfile or the pull-request workflow.
+- `just ready` runs `just formal-diff`: Kani's proofs of each crate that holds any and that the
+  change touches, or whose build takes in a workspace crate the change touches, directly or not,
+  since the engine's budget proofs are proofs of `rdlt-wire`'s limits and `rdlt-connector`'s costs
+  too. `cargo xtask touched` finds those crates from the workspace's dependencies other than its
+  dev-dependencies, as `cargo metadata` lists them. It runs `just quint` when the change touches
+  `specs/`; both in full when it touches `mise.toml`, `mise.lock`, the justfile or the
+  pull-request workflow.
 - The pull-request workflow runs the parts of `just formal-diff` side by side, on Linux. Its
   `formal-plan` job asks `just formal-parts` which parts the change needs against its base: a
-  part for each module that holds proofs in each crate the change touches, such as
+  part for each module that holds proofs in each crate so selected, such as
   `kani:rdlt-engine:budget::admits`, which proves the harnesses beneath the module's `proofs`
   (Kani's `--harness budget::admits::proofs::`), a `kani:<crate>` part where a crate's root holds
   them, and a `quint` part for the specs. A `formal-part` job for each runs it with
@@ -412,8 +416,9 @@ what no bound names.
   stubbing changes nothing for a harness that names no stub.
 - **The formal checks filter inside the workflow.** A check that a workflow's path filter skips
   never reports, so it could not be required; a filtering action would be one more pinned
-  dependency. Cost: `formal-plan` checks out the whole history on every change, and each part's
-  job installs Quint and Kani, from mise's cache after the first, and restores its own build.
+  dependency. Cost: `formal-plan` checks out the whole history and builds xtask, from a cache of
+  its own, on every change, and each part's job installs Quint and Kani, from mise's cache after
+  the first, and restores its own build.
 - **Quint is `quint-co/quint`,** the repository's name; `informalsystems/quint` redirects there.
 - **Quint runs its TypeScript simulator,** for the reason given under *Specifications*.
   Cost: simulation is slower, so `just quint` samples fewer runs than a faster evaluator would
@@ -487,9 +492,10 @@ what no bound names.
 - A crate that adds proofs adds `#[cfg(kani)] mod proofs;`. If it catches panics, its guard
   against aborting builds exempts `kani`, as `rdlt-wire`'s does.
 - `just ready` costs Kani's build and proofs of each crate under proof whenever the change touches
-  it: on a laptop, about 460 seconds for `rdlt-wire` and 1,400 to 1,850 for `rdlt-engine`, warm, so
-  a change that touches the tools, the justfile or the workflow, which runs both, spends about 1,900
-  to 2,300 seconds proving. The `formal` check waits for its longest part alone.
+  it or a crate it builds on: on a laptop, warm, about 460 seconds for `rdlt-wire` and 1,400 to
+  1,850 for `rdlt-engine`, which a change to `rdlt-wire` or `rdlt-connector` pays too, so a change
+  that touches the tools, the justfile or the workflow, which runs both, spends about 1,900 to
+  2,300 seconds proving. The `formal` check waits for its longest part alone.
 - A contributor's `mise install` installs about 1.1 GB more on disk, and the first `just kani`
   fetches a nightly toolchain.
 - Updating Kani is its version and `mise lock`; its nightly comes with its bundle. Updating

@@ -330,13 +330,14 @@ jobs:
         run: if [[ -f target/instructions/report.md ]]; then cat target/instructions/report.md >> "$GITHUB_STEP_SUMMARY"; fi
 
   # The formal checks' parts this change needs: Kani's proofs of each module that holds any in
-  # each crate it touches, and the specs under `specs/` where it touches them; all of both where
-  # it touches the tools, the recipes or this workflow. A pull request's checkout is the change
-  # merged into its base, so the base is that merge's first parent; on main each push is compared
-  # with the one before.
+  # each crate it touches or whose build takes in a workspace crate it touches, which `cargo xtask
+  # touched` reads from `cargo metadata`, and the specs under `specs/` where it touches them; all
+  # of both where it touches the tools, the recipes or this workflow. A pull request's checkout is
+  # the change merged into its base, so the base is that merge's first parent; on main each push
+  # is compared with the one before. The job builds xtask, from a cache of its own.
   formal-plan:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 15
     outputs:
       parts: ${{ steps.plan.outputs.parts }}
     steps:
@@ -352,6 +353,9 @@ jobs:
           github_token: ""
           install_args: --locked just
           cache_key_prefix: mise-v2-formal-plan
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - id: plan
         run: |
           parts=$(just --quiet formal-parts "${BASE}")

@@ -15,6 +15,7 @@ mod rules;
 mod shipped;
 mod sim_rate;
 mod tools;
+mod touched;
 mod unsafe_code;
 mod unwinding;
 mod workspaces;
@@ -81,6 +82,13 @@ enum Command {
         #[arg(long)]
         update: bool,
     },
+    /// Print the directory of each workspace crate the changed paths on standard input touch: each
+    /// crate holding one, and each whose build takes in a crate so touched, directly or not.
+    Touched {
+        /// The directories of the crates that hold proofs, each of which must be a workspace
+        /// crate's, such as `crates/rdlt-engine/`.
+        proving: Vec<String>,
+    },
     /// Fail when a simulation sweep's timing file shows fewer seeds a second than a floor.
     SimRate {
         /// Path to the timing file a sweep wrote, `target/sim-timings/<sweep>.jsonl`.
@@ -108,6 +116,7 @@ fn main() -> anyhow::Result<ExitCode> {
         } => coverage::run(&export, lines, branches),
         Command::PublicApi { toolchain, update } => public_api::run(&root, &toolchain, update),
         Command::SimRate { timings, floor } => sim_rate::run(&timings, floor),
+        Command::Touched { proving } => touched::run(&root, &proving),
     }
 }
 

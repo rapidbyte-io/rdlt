@@ -552,10 +552,10 @@ formal-diff base="origin/main":
     for part in $(tr -d '[]"' <<< "$parts" | tr , ' '); do just formal-part "$part"; done
 
 # The parts of the formal checks that this branch's changes against `base`, uncommitted ones
-# included, need, as a JSON list: `kani:<crate>:<module>` for each module of a changed crate that
-# holds Kani harnesses, `kani:<crate>` where the crate's root holds them, and `quint` where
-# `specs/` changed; every part where the tools, the recipes, the pull-request workflow or any
-# input of every crate's build changed
+# included, need, as a JSON list: `kani:<crate>:<module>` for each module that holds Kani harnesses
+# of a crate that changed or builds on a workspace crate that changed, `kani:<crate>` where the
+# crate's root holds them, and `quint` where `specs/` changed; every part where the tools, the
+# recipes, the pull-request workflow or any input of every crate's build changed
 [private]
 formal-parts base="origin/main":
     #!/usr/bin/env bash
@@ -564,9 +564,15 @@ formal-parts base="origin/main":
     everything=$(grep -xE 'mise\.(toml|lock)|justfile|\.github/workflows/ci\.yml|Cargo\.(toml|lock)|rust-toolchain\.toml|\.cargo/.*' <<< "$changed" || true)
     proving=$(just --quiet proving)
     [[ -n $proving ]] || { echo "no crate holds a Kani harness" >&2; exit 2; }
+    # The directory of each workspace crate the change touches, whose proofs are proved over it:
+    # each holding a changed file, and each whose build takes in a crate so touched. It fails where
+    # a crate that holds proofs is no workspace crate.
+    holding=$(for module in $proving; do echo "crates/${module%%:*}/"; done | sort -u)
+    # shellcheck disable=SC2086
+    touched=$(cargo xtask touched $holding <<< "$changed")
     parts=()
     for module in $proving; do
-        if [[ -n $everything ]] || grep -q "^crates/${module%%:*}/" <<< "$changed"; then parts+=("\"kani:$module\""); fi
+        if [[ -n $everything ]] || grep -qx "crates/${module%%:*}/" <<< "$touched"; then parts+=("\"kani:$module\""); fi
     done
     if [[ -n $everything ]] || grep -q '^specs/' <<< "$changed"; then parts+=('"quint"'); fi
     (IFS=,; echo "[${parts[*]}]")
