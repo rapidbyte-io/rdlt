@@ -17,7 +17,7 @@
 [![Quint](https://img.shields.io/badge/specs-Quint%20%2B%20TLC-6f42c1)](specs)
 [![Fuzzing](https://img.shields.io/badge/fuzzing-cargo--fuzz-6f42c1)](fuzz/fuzz_targets)
 [![Mutation testing](https://img.shields.io/badge/mutation%20testing-cargo--mutants-6f42c1)](docs/adr/0003-mutation-testing-before-push.md)
-[![Coverage limit](https://img.shields.io/badge/coverage%20limit-96%25%20of%20lines-6f42c1)](#testing-and-verification)
+[![Coverage limit](https://img.shields.io/badge/coverage%20limit-97%25%20of%20lines-6f42c1)](#testing-and-verification)
 [![unsafe](https://img.shields.io/badge/unsafe-one%20audited%20crate-6f42c1)](docs/adr/0048-supply-chain-and-ci.md)
 
 [Quick start](#quick-start) ·
@@ -1318,7 +1318,7 @@ the whole engine runs under deterministic simulation.
 | Quint | [`exactly_once.qnt`](specs/exactly_once.qnt) (7 invariants and convergence) and [`replan.qnt`](specs/replan.qnt) (no partition lost or doubled when a run plans again) | Simulated when a pull request changes them; model-checked with TLC nightly |
 | Fuzzing | 9 targets: state records, wire messages, the scan that sizes a wire message before it is decoded, Arrow IPC frames, the data plane, JSON shredding, normalizing, planning SQL transforms, and the transform stage on drawn batches | 1,200 s per target nightly |
 | Mutation testing | cargo-mutants over 7 crates; no mutant of a change may survive ([ADR 0003](docs/adr/0003-mutation-testing-before-push.md)) | Before a push, with `just ready` on Linux, which CI does not repeat; the full pass nightly, over 4 nights |
-| Coverage | At least 96% of lines and 93% of branches of the engine, connector, host, wire, certify and adopt crates, their tests, benches and fixtures left out | Every pull request |
+| Coverage | At least 97% of lines and 94% of branches of the engine, connector, host, wire, certify and adopt crates, their tests, benches and fixtures left out | Every pull request |
 | Instruction counts | 28 hot paths under valgrind; a case taking more than 2% more instructions or allocations than `main`, or added, removed or renamed, fails unless a commit names it in an `Instructions-Accepted:` trailer | Every pull request, Linux |
 | Resident memory | Peak resident memory of 3 workloads at 2, 4 and all cores against the limit their budget gives them | Nightly, Linux |
 | Miri | The test of `rdlt-adopt`'s `adopt`, the socket half of its `unsafe` code | Every pull request |
