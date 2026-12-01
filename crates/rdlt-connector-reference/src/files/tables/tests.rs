@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use rdlt_connector::{ConnectorErrorKind, Field, LogicalType, PipelineId, TableSchema};
 
 use super::{
-    LOCK_TIMEOUT, claim, empty_trash, locked, longer, named, owner, read, release, update,
+    LOCK_TIMEOUT, claim, empty_trash, locked, longer, named, owned_by, owner, read, release, update,
 };
 use crate::limits::{CATALOG_BYTES, KEPT_VERSIONS, OWNER_BYTES, TABLE_NAME_BYTES};
 use crate::rooted::Dir;
@@ -254,6 +254,44 @@ fn a_catalog_that_cannot_be_listed_is_an_error_not_a_missing_table() {
     if !listable {
         read.expect_err("the catalog cannot be listed");
     }
+}
+
+#[test]
+fn a_pipeline_owns_the_tables_it_noted_it_claimed_and_reads_no_other_pipeline_s_owner() {
+    let (root, rdlt) = private();
+    assert!(owned_by(&rdlt, &pipeline("a")).unwrap().is_empty());
+    for (table, owner) in [("t", "a"), ("u", "b"), ("s", "a")] {
+        claim(&rdlt, table, &pipeline(owner)).unwrap();
+    }
+    // Another pipeline's owner file that cannot be read is not read.
+    let theirs = root.path().join("tables").join("u").join("owner");
+    std::fs::remove_file(&theirs).unwrap();
+    std::fs::create_dir(&theirs).unwrap();
+    assert!(owner(&rdlt, "u").is_err());
+    assert_eq!(owned_by(&rdlt, &pipeline("a")).unwrap(), ["s", "t"]);
+    // A note of a table another pipeline owns, as a claim that died before its owner file
+    // leaves, and anything but a note, name no table of the pipeline.
+    let noted = root
+        .path()
+        .join("claimed")
+        .join(crate::files::manifest::pipeline_dir(&pipeline("a")));
+    claim(&rdlt, "v", &pipeline("b")).unwrap();
+    std::fs::write(noted.join("v"), b"").unwrap();
+    std::fs::create_dir(noted.join("w")).unwrap();
+    assert_eq!(owned_by(&rdlt, &pipeline("a")).unwrap(), ["s", "t"]);
+    // A released table is the pipeline's no longer, nor noted.
+    release(&rdlt, "t", &pipeline("a"), WAIT, || Ok(true)).unwrap();
+    assert_eq!(owned_by(&rdlt, &pipeline("a")).unwrap(), ["s"]);
+    assert!(!noted.join("t").exists());
+    // Notes that cannot be listed say nothing of which tables the pipeline owns.
+    let (root, rdlt) = private();
+    std::fs::create_dir(root.path().join("claimed")).unwrap();
+    let unlisted = root
+        .path()
+        .join("claimed")
+        .join(crate::files::manifest::pipeline_dir(&pipeline("a")));
+    std::fs::write(unlisted, b"").unwrap();
+    owned_by(&rdlt, &pipeline("a")).expect_err("the notes cannot be listed");
 }
 
 #[test]

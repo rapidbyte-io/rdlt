@@ -260,8 +260,8 @@ class Warehouse:
         """A session of the pipeline at its next epoch, which the fence row keeps."""
         pipeline = context.pipeline
         with transaction(self.path) as store:
-            epoch, landed, state = store.opened(pipeline)
-        return Opened(_Session(self.path, pipeline, epoch), epoch, landed, state)
+            epoch, landed, state, owned = store.opened(pipeline)
+        return Opened(_Session(self.path, pipeline, epoch), epoch, landed, state, owned)
 
     def published(self, table: Mapping[str, Json]) -> Iterator[object]:
         """Every batch `table` published, with every column of the table at its types."""

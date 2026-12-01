@@ -106,7 +106,7 @@ mod steps {
 
     use arrow_array::{ArrayRef, BinaryArray, Int64Array, RecordBatch};
     use rdlt_connector::{
-        DroppedTable, Field, LogicalType, MergeKey, SchemaVersion, TablePath, TableRef, TableSchema,
+        Field, LogicalType, MergeKey, SchemaVersion, TablePath, TableRef, TableSchema,
     };
 
     use crate::files::FileFormat;
@@ -380,10 +380,7 @@ mod steps {
             let mut sessions = pending(FileFormat::Jsonl, false);
             let mut meta = sessions.meta(2, &[]);
             let table = table(false);
-            meta.drop_tables = vec![DroppedTable {
-                path: table.path.clone(),
-                name: table.name.clone(),
-            }];
+            meta.drop_tables = vec![table.name.clone()];
             trace::crash_at(step);
             drop(sessions.commit(&meta));
             let crashed = trace::refused();
@@ -406,11 +403,8 @@ mod steps {
         assert!(died > 6, "only {died} steps");
     }
 
-    fn dropping(table: &TableRef) -> DroppedTable {
-        DroppedTable {
-            path: table.path.clone(),
-            name: table.name.clone(),
-        }
+    fn dropping(table: &TableRef) -> Arc<str> {
+        table.name.clone()
     }
 
     #[test]
@@ -439,13 +433,18 @@ mod steps {
     }
 
     #[test]
-    fn a_table_the_session_created_stays_dropped_by_the_commit_that_drops_it() {
+    fn a_table_the_session_created_stays_dropped_by_the_commit_that_drops_it_and_those_after() {
         let sessions = pending(FileFormat::Jsonl, false);
+        // The session learns the table again, as writing it does, just before it drops it.
+        sessions.create(&table(false), &schema());
         let mut meta = sessions.meta(2, &[]);
         meta.drop_tables = vec![dropping(&table(false))];
         sessions.commit(&meta).unwrap();
+        // The session's next commit names the table nowhere: it is the session's no longer.
+        sessions.commit(&sessions.meta(3, &[])).unwrap();
         let manifest = manifest::latest(&sessions.location.dir).unwrap().unwrap();
         assert_eq!(manifest.dropped.iter().collect::<Vec<_>>(), ["rows"]);
+        assert!(manifest.paths.is_empty(), "{:?}", manifest.paths);
         assert!(!sessions.root.path().join("tables").join("rows").exists());
     }
 
@@ -454,10 +453,7 @@ mod steps {
         let sessions = pending(FileFormat::Jsonl, false);
         let mut meta = sessions.meta(2, &[]);
         let table = table(false);
-        meta.drop_tables = vec![DroppedTable {
-            path: table.path.clone(),
-            name: table.name.clone(),
-        }];
+        meta.drop_tables = vec![table.name.clone()];
         trace::clear();
         sessions.commit(&meta).unwrap();
         let steps = trace::steps();

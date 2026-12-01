@@ -207,7 +207,8 @@ async fn opened_run(
 ///
 /// The epoch and the last commit that landed come from the open itself: destinations keep them
 /// in their fence row, outside the state records. An epoch past what an `Int64` holds, or state
-/// the engine cannot read, is `state_invalid`, a Destination error.
+/// the engine cannot read, is `state_invalid`, a Destination error; the latter's message names
+/// the reset that clears it, of the whole pipeline with its tables.
 async fn open(context: &RunContext) -> Result<Opened, Error> {
     let open = OpenContext {
         pipeline: context.plan.pipeline().clone(),
@@ -217,6 +218,7 @@ async fn open(context: &RunContext) -> Result<Opened, Error> {
         epoch,
         landed,
         state,
+        ..
     } =
         context.destination.open(&open).await.map_err(|error| {
             Error::connector(Side::Destination, "opening the destination", error)
@@ -235,11 +237,7 @@ async fn open(context: &RunContext) -> Result<Opened, Error> {
         Ok(state) => state,
         Err(error) => {
             closed_within(context, session.close()).await;
-            return Err(Error::new(
-                ErrorKind::Destination,
-                format!("reading pipeline state: {error}"),
-            )
-            .with_code(codes::STATE_INVALID));
+            return Err(unreadable(&error));
         }
     };
     Ok(Opened {
@@ -249,6 +247,19 @@ async fn open(context: &RunContext) -> Result<Opened, Error> {
         state,
         stored,
     })
+}
+
+/// The error for pipeline state the engine cannot read as `error` says: `state_invalid`, a
+/// Destination error, whose message names the reset that clears such state.
+pub(crate) fn unreadable(error: &rdlt_connector::StateError) -> Error {
+    Error::new(
+        ErrorKind::Destination,
+        format!(
+            "reading pipeline state: {error}; a reset of the whole pipeline, which drops its \
+             tables, clears state no run reads"
+        ),
+    )
+    .with_code(codes::STATE_INVALID)
 }
 
 /// Refuses an attempt reading `partitions` at once, where they are more than a plan may name:

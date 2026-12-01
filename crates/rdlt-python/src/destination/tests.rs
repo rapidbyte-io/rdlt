@@ -7,10 +7,9 @@ use pyo3::types::{PyAnyMethods as _, PyDict};
 use pyo3::{Py, PyAny, Python};
 use rdlt_connector::{
     Capabilities, ChangeColumns, ChildTable, CommitKey, CommitMeta, ConnectContext,
-    ConnectorErrorKind, Deletion, DestinationFactory, DroppedTable, Epoch, Field, GenerationId,
-    HistoryColumns, LogicalType, MergeKey, OpenContext, PipelineId, PublishedRows, Receipt,
-    RootKey, SchemaVersion, SegmentId, SegmentSet, StateChange, StateRecord, TableChange,
-    TablePath, TableRef, WriteStats,
+    ConnectorErrorKind, Deletion, DestinationFactory, Epoch, Field, GenerationId, HistoryColumns,
+    LogicalType, MergeKey, OpenContext, PipelineId, PublishedRows, Receipt, RootKey, SchemaVersion,
+    SegmentId, SegmentSet, StateChange, StateRecord, TableChange, TablePath, TableRef, WriteStats,
 };
 use rdlt_connector_reference::MemorySource;
 use serde_json::json;
@@ -191,7 +190,7 @@ fn calls(recorded: &Py<PyAny>) -> serde_json::Value {
 }
 
 const OPENED: &str =
-    r#"{"epoch": 4, "landed": null, "state": [{"key": "k", "value": "{\"n\": 1}"}]}"#;
+    r#"{"epoch": 4, "landed": null, "state": [{"key": "k", "value": "{\"n\": 1}"}], "owned": []}"#;
 
 /// A commit of segment 7 that abandons segment 8, puts one state record and deletes another.
 pub(super) fn commit_meta() -> CommitMeta {
@@ -355,10 +354,7 @@ fn generation_of(key: MergeKey) -> (TableRef, CommitMeta) {
             table: "orders__lines".into(),
             merge: key,
         }],
-        drop_tables: vec![DroppedTable {
-            path: TablePath::new(["gone"]).unwrap(),
-            name: "gone".into(),
-        }],
+        drop_tables: vec!["gone".into()],
         ..commit_meta()
     };
     (table, meta)
@@ -406,10 +402,7 @@ fn a_merge_table_and_what_a_commit_swaps_drops_and_follows_are_told_as_their_jso
         committed["child_tables"],
         json!([{ "table": "orders__lines", "merge": told_key }])
     );
-    assert_eq!(
-        committed["drop_tables"],
-        json!([{ "path": ["gone"], "name": "gone" }])
-    );
+    assert_eq!(committed["drop_tables"], json!(["gone"]));
 }
 
 #[test]
@@ -535,7 +528,7 @@ class Authored:
         pass
     {check}
     def open(self, context):
-        return c.Opened(Session(), 4, None, [])
+        return c.Opened(Session(), 4, None, [], [])
 ";
 
 /// A write that keeps the segment it stages in.
@@ -824,7 +817,7 @@ class Late:
     def check(self):
         pass
     def open(self, context):
-        return c.Opened(Session(), 4, None, [])
+        return c.Opened(Session(), 4, None, [], [])
 class Delayed:
     def __init__(self, native):
         self.native = native

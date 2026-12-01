@@ -1,18 +1,13 @@
 //! An owner record stands for a table the destination created: none is written for a table that
 //! was not, and none is taken for a table the database holds under another name or for no one.
 
-use rdlt_connector::{
-    ConnectorErrorKind, DroppedTable, OpenContext, PipelineId, SegmentId, TableChange,
-};
+use rdlt_connector::{ConnectorErrorKind, OpenContext, PipelineId, SegmentId, TableChange};
 use rdlt_connector::{Field, LogicalType};
 
 use super::kit::{Shared, config, connect, generation, refusal, rows, table};
 
-fn dropped(name: &str) -> DroppedTable {
-    DroppedTable {
-        path: table(name, name, false).path,
-        name: name.into(),
-    }
+fn dropped(name: &str) -> std::sync::Arc<str> {
+    name.into()
 }
 
 /// Each table's owner, as `name=pipeline`.

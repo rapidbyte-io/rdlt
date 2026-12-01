@@ -156,6 +156,13 @@ pub const DESTINATION_CLAUSES: &[Clause] = &[
         unless: "the destination drops no tables",
     },
     Clause {
+        id: "D-CLEAR",
+        statement: "an open names every table its pipeline owns and none of another pipeline's, \
+                    and a commit dropping them and deleting every record of the pipeline's state, \
+                    one of another format among them, leaves the pipeline no table and no record",
+        unless: "the destination drops no tables",
+    },
+    Clause {
         id: "D-FENCE",
         statement: "a session opened before the latest one cannot commit",
         unless: "",

@@ -1,17 +1,17 @@
 //! Resetting streams: one commit that clears what a pipeline recorded of them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use rdlt_connector::{
-    CommitKey, CommitMeta, Destination, DestinationSession, DroppedTable, Epoch, OpenContext,
-    OpenedSession, PipelineId, PipelineState, SegmentSet, Source, StateChange, StateEntry,
-    StateKey, StateRecord, StreamName, TablePath,
+    CommitKey, CommitMeta, Destination, DestinationSession, Epoch, OpenContext, OpenedSession,
+    PipelineId, PipelineState, SegmentSet, Source, StateChange, StateEntry, StateKey, StateRecord,
+    StreamName, TablePath,
 };
 
 use super::Engine;
-use crate::error::{Error, ErrorKind, Side, codes};
-use crate::naming::Naming;
+use crate::error::{Error, Side, codes};
+use crate::naming::{Naming, recorded};
 
 /// What a reset clears of each stream.
 #[non_exhaustive]
@@ -25,6 +25,18 @@ pub enum ResetScope {
     /// with its generations and tombstones and released to any pipeline, and the next run
     /// creates them anew.
     Tables,
+}
+
+/// What a reset of a whole pipeline did.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResetAllReport {
+    /// The identifiers of the tables dropped.
+    pub dropped: Vec<Arc<str>>,
+    /// The state records deleted.
+    pub deleted: usize,
+    /// The epoch of the reset's session: no session older than it commits anything more.
+    pub epoch: Epoch,
 }
 
 /// What a reset did.
@@ -98,6 +110,7 @@ impl Engine {
             epoch,
             landed,
             state,
+            ..
         } = destination.open(&context).await.map_err(|error| {
             Error::connector(Side::Destination, "opening the destination", error)
         })?;
@@ -107,16 +120,88 @@ impl Engine {
             Ok(cleared) => self.commit(&mut *session, (epoch, after), cleared).await,
             Err(error) => Err(error),
         };
-        let closed = session.close().await.map_err(|error| {
-            Error::connector(Side::Destination, "closing the reset's session", error)
-        });
-        let dropped = committed?;
-        closed?;
-        Ok(ResetReport {
-            streams: streams.to_vec(),
-            dropped,
+        closed(session, committed.map(|cleared| cleared.paths))
+            .await
+            .map(|dropped| ResetReport {
+                streams: streams.to_vec(),
+                dropped,
+                epoch,
+            })
+    }
+
+    /// Resets the whole of `pipeline` in `destination`, whose state no run reads, in one commit:
+    /// deletes every record of its state, whatever the record holds, and drops every table the
+    /// destination names as the pipeline's.
+    ///
+    /// It is how a pipeline whose state no run reads, as state of another format, starts again:
+    /// the next run loads every stream from its beginning into new tables. Opening the destination
+    /// fences every session of the pipeline opened before, as [`Engine::reset`] does. A stream
+    /// whose source cannot read again is reset too, and its next read starts from its beginning,
+    /// which such a source may refuse until its own position is reset outside rdlt. A table the
+    /// destination names under a prefix it keeps for its own tables is left as it is.
+    ///
+    /// # Errors
+    ///
+    /// `drop_unsupported`, before the destination opens, where the destination drops no tables;
+    /// `reset_readable`, once it opened, which has fenced the pipeline's older sessions, where a
+    /// run reads the pipeline's state, whose streams are reset by name instead, so a stream whose
+    /// source cannot read again keeps its tables;
+    /// the destination's error opening, committing or closing; and a receipt of another commit,
+    /// or one counting rows, as a run refuses either. A connector that panics fails the reset as
+    /// an internal error.
+    pub async fn reset_all(
+        &self,
+        pipeline: &PipelineId,
+        destination: Arc<dyn Destination>,
+    ) -> Result<ResetAllReport, Error> {
+        let resetting = |destination| self.resetting_all(pipeline, destination);
+        self.guarded_destination("reset", destination, resetting)
+            .await
+    }
+
+    /// Resets as [`Engine::reset_all`] says, a connector's panic unwinding out of it.
+    async fn resetting_all(
+        &self,
+        pipeline: &PipelineId,
+        destination: Arc<dyn Destination>,
+    ) -> Result<ResetAllReport, Error> {
+        if !destination.capabilities().drop_tables {
+            return Err(Error::config(
+                "the destination cannot drop tables, so a pipeline cannot be reset whole",
+            )
+            .with_code(codes::DROP_UNSUPPORTED));
+        }
+        let naming = Naming::checked(&destination.capabilities().identifiers)?;
+        let context = OpenContext {
+            pipeline: pipeline.clone(),
+        };
+        let OpenedSession {
+            mut session,
             epoch,
-        })
+            landed,
+            state,
+            owned,
+        } = destination.open(&context).await.map_err(|error| {
+            Error::connector(Side::Destination, "opening the destination", error)
+        })?;
+        // State no run reads either does not decode or records a name the destination's rules do
+        // not give, both of which a run refuses; the rest a run reads.
+        let read = PipelineState::from_records(&state)
+            .is_ok_and(|decoded| recorded::check(&naming, &decoded).is_ok());
+        if read {
+            return closed(session, Err(readable())).await;
+        }
+        let cleared = everything(&state, &naming, owned);
+        let deleted = cleared.state_delta.len();
+        let after = landed.map(|landed| landed.key);
+        let committed = self.commit(&mut *session, (epoch, after), cleared).await;
+        closed(session, committed.map(|cleared| cleared.names))
+            .await
+            .map(|dropped| ResetAllReport {
+                dropped,
+                deleted,
+                epoch,
+            })
     }
 
     /// Commits `cleared` in `session`, opened at `epoch`, as its first commit expecting `after`
@@ -126,12 +211,22 @@ impl Engine {
         session: &mut dyn DestinationSession,
         (epoch, after): (Epoch, Option<CommitKey>),
         cleared: Cleared,
-    ) -> Result<Vec<TablePath>, Error> {
+    ) -> Result<Dropped, Error> {
         let Cleared {
             state_delta,
             drop_tables,
         } = cleared;
-        let dropped = drop_tables.iter().map(|table| table.path.clone()).collect();
+        let dropped = Dropped {
+            paths: drop_tables
+                .iter()
+                .filter_map(|(path, _)| path.clone())
+                .collect(),
+            names: drop_tables
+                .iter()
+                .map(|(_, name)| Arc::clone(name))
+                .collect(),
+        };
+        let drop_tables = drop_tables.into_iter().map(|(_, name)| name).collect();
         let meta = CommitMeta {
             key: CommitKey { epoch, seq: 1 },
             after,
@@ -149,6 +244,27 @@ impl Engine {
         crate::table::answered(&meta, receipt, &BTreeMap::new())?;
         Ok(dropped)
     }
+}
+
+/// The tables a reset's commit dropped: the paths of those the pipeline's state recorded, and the
+/// identifiers of all.
+struct Dropped {
+    paths: Vec<TablePath>,
+    names: Vec<Arc<str>>,
+}
+
+/// `committed` once `session`, the reset's, is closed: its failure first, then the close's.
+async fn closed<T>(
+    session: Box<dyn DestinationSession>,
+    committed: Result<T, Error>,
+) -> Result<T, Error> {
+    let closed = session
+        .close()
+        .await
+        .map_err(|error| Error::connector(Side::Destination, "closing the reset's session", error));
+    let committed = committed?;
+    closed?;
+    Ok(committed)
 }
 
 /// Refuses `streams` whose source cannot read again what it acknowledged, as
@@ -176,10 +292,41 @@ async fn readable_again(source: &dyn Source, streams: &[StreamName]) -> Result<(
     }
 }
 
-/// What a reset commit changes.
+/// The refusal of a reset of a whole pipeline whose state a run reads, made once the reset's open
+/// fenced the pipeline's older sessions.
+fn readable() -> Error {
+    Error::config(
+        "a run reads the pipeline's state: reset its streams by name, with their tables \
+         (`rdlt state reset <document> <streams> --tables`); a reset of the whole pipeline \
+         clears state no run reads. The refused reset has fenced the pipeline's older sessions, \
+         so a run in progress fails its next commit",
+    )
+    .with_code(codes::RESET_READABLE)
+}
+
+/// What a reset commit changes: its state changes, and the tables it drops, each by the path the
+/// pipeline's state records, where it does, and its identifier.
 struct Cleared {
     state_delta: Vec<StateChange>,
-    drop_tables: Vec<DroppedTable>,
+    drop_tables: Vec<(Option<TablePath>, Arc<str>)>,
+}
+
+/// What resetting the whole pipeline whose state is `records` changes, where the destination
+/// names `owned` its tables: every record deleted, by its key alone, whatever the record holds,
+/// and every table dropped that `naming` admits as a table's, each once.
+fn everything(records: &[StateRecord], naming: &Naming, owned: Vec<Arc<str>>) -> Cleared {
+    let keys: BTreeSet<&str> = records.iter().map(|record| record.key.as_str()).collect();
+    let names: BTreeSet<Arc<str>> = owned
+        .into_iter()
+        .filter(|name| naming.admits_table(name))
+        .collect();
+    Cleared {
+        state_delta: keys
+            .into_iter()
+            .map(|key| StateChange::Delete(key.to_owned()))
+            .collect(),
+        drop_tables: names.into_iter().map(|name| (None, name)).collect(),
+    }
 }
 
 /// What resetting `streams` as `scope` says changes of `records`.
@@ -193,13 +340,8 @@ fn cleared(
     streams: &[StreamName],
     scope: ResetScope,
 ) -> Result<Cleared, Error> {
-    let state = PipelineState::from_records(records).map_err(|error| {
-        Error::new(
-            ErrorKind::Destination,
-            format!("reading pipeline state: {error}"),
-        )
-        .with_code(codes::STATE_INVALID)
-    })?;
+    let state =
+        PipelineState::from_records(records).map_err(|error| crate::attempt::unreadable(&error))?;
     let mut cleared = Cleared {
         state_delta: Vec::new(),
         drop_tables: Vec::new(),
@@ -219,10 +361,9 @@ fn cleared(
                     .as_ref()
                     .filter(|name| naming.admits_table(name) && !shared.contains(name.as_ref()));
                 if let Some(name) = owned {
-                    cleared.drop_tables.push(DroppedTable {
-                        path: path.clone(),
-                        name: Arc::clone(name),
-                    });
+                    cleared
+                        .drop_tables
+                        .push((Some(path.clone()), Arc::clone(name)));
                 }
                 for key in [
                     StateKey::Schema(path.clone()),

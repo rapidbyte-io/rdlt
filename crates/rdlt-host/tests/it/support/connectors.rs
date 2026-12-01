@@ -348,6 +348,7 @@ impl Destination for Slow {
                 epoch: opened.epoch,
                 landed: opened.landed,
                 state: opened.state,
+                owned: opened.owned,
             })
         })
     }
@@ -561,6 +562,7 @@ impl Destination for Wrong {
                 epoch: opened.epoch,
                 landed: opened.landed,
                 state: opened.state,
+                owned: opened.owned,
             })
         })
     }

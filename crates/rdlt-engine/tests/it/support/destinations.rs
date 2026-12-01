@@ -103,6 +103,7 @@ impl DestinationConnector for Null {
             ),
             landed: None,
             state: Vec::new(),
+            owned: Vec::new(),
         })
     }
 }

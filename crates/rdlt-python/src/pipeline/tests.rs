@@ -132,7 +132,7 @@ fn a_check_fails_where_the_connector_fails_after_the_build_passed() {
 }
 
 #[test]
-fn a_built_pipeline_discovers_its_catalog_and_resets_its_streams() {
+fn a_built_pipeline_discovers_its_catalog_resets_its_streams_and_refuses_a_whole_reset() {
     embedded::with(|py| {
         let builder = rdlt::Pipeline::from_text(&memory_document("discovered", 2), "test").unwrap();
         let pipeline = NativePipeline::built(py, builder, memory_host()).unwrap();
@@ -148,6 +148,14 @@ fn a_built_pipeline_discovers_its_catalog_and_resets_its_streams() {
         assert_eq!(reset["streams"], serde_json::json!(["rows"]));
         assert_eq!(reset["dropped"], serde_json::json!([]));
         assert!(reset["epoch"].is_u64(), "{reset}");
+        // State a run reads is reset stream by stream.
+        let raised = pipeline.reset_all(py).unwrap_err();
+        assert_eq!(
+            raised.get_type(py).name().unwrap().to_string(),
+            "ConfigError"
+        );
+        let code = raised.value(py).getattr("code").unwrap();
+        assert_eq!(code.extract::<String>().unwrap(), "reset_readable");
     });
 }
 

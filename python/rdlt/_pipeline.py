@@ -652,6 +652,22 @@ class Pipeline:
         selected = [streams] if isinstance(streams, (str, StreamName)) else list(streams)
         return _parse(self._native.reset(selected, tables=tables))
 
+    def reset_all(self) -> dict[str, Json]:
+        """Resets the whole pipeline whose state no run reads: deletes every record of its state.
+
+        It drops every table the destination names as the pipeline's too, so the next run loads
+        every stream again from its beginning; it is how a pipeline whose state no run reads, as
+        state of another format, starts again. State a run reads is refused, as `reset_readable`:
+        its streams are reset by name with `reset(streams, tables=True)`. A reset is a write: it
+        fences every run of the pipeline in progress. Answers what it reset: `dropped`, `deleted`
+        and `epoch`.
+
+        Raises:
+            rdlt.Error: the subclass for what refused it, as `drop_unsupported` where the
+                destination drops no tables.
+        """
+        return _parse(self._native.reset_all())
+
     def start(self) -> Run:
         """Starts a run; it is cancelled once every reference to it and to its events is dropped."""
         return Run(self._native.start(), self._name, self._host)

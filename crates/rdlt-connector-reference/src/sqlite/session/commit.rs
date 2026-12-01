@@ -180,7 +180,7 @@ pub(super) fn drop_tables(
     meta: &CommitMeta,
 ) -> Result<()> {
     for dropped in &meta.drop_tables {
-        let Some(table) = standing(transaction, planner, &dropped.name)?.dropped(pipeline)? else {
+        let Some(table) = standing(transaction, planner, dropped)?.dropped(pipeline)? else {
             continue;
         };
         let generations = generation_tables(transaction, planner, table.name())?

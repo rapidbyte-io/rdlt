@@ -272,7 +272,7 @@ class PySqlite:
         pipeline = context.pipeline
         database = _connected(self.path)
 
-        def opened() -> tuple[int, Receipt | None, list[dict[str, Json]]]:
+        def opened() -> tuple[int, Receipt | None, list[dict[str, Json]], list[str]]:
             row = database.execute(
                 "select epoch, landed from fence where pipeline = ?", (pipeline,)
             ).fetchone()
@@ -286,13 +286,21 @@ class PySqlite:
             records = database.execute(
                 "select record from state where pipeline = ?", (pipeline,)
             ).fetchall()
-            return epoch, landed, [json.loads(record) for (record,) in records]
+            owned = database.execute(
+                "select name from tables where owner = ? order by name", (pipeline,)
+            ).fetchall()
+            return (
+                epoch,
+                landed,
+                [json.loads(record) for (record,) in records],
+                [name for (name,) in owned],
+            )
 
         try:
-            epoch, landed, state = _within(database, opened)
+            epoch, landed, state, owned = _within(database, opened)
         finally:
             database.close()
-        return Opened(_Session(self.path, pipeline, epoch), epoch, landed, state)
+        return Opened(_Session(self.path, pipeline, epoch), epoch, landed, state, owned)
 
     def published(self, table: Mapping[str, Json]) -> Iterator[pa.RecordBatch]:
         """Every batch `table` published."""

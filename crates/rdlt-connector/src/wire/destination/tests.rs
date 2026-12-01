@@ -45,12 +45,7 @@ fn a_table_named_as_no_destination_identifier_is_refused() {
 fn a_commit_naming_a_table_as_no_destination_identifier_is_refused() {
     let commit = |dropped: &str, child: &str| v1::CommitMeta {
         key: Some(v1::CommitKey { epoch: 1, seq: 1 }),
-        drop_tables: vec![v1::DroppedTable {
-            path: Some(v1::TablePath {
-                segments: vec!["orders".to_owned()],
-            }),
-            name: dropped.to_owned(),
-        }],
+        drop_tables: vec![dropped.to_owned()],
         child_tables: vec![v1::ChildTable {
             table: child.to_owned(),
             merge: table("x", 1, "id").merge,
@@ -69,4 +64,20 @@ fn a_commit_naming_a_table_as_no_destination_identifier_is_refused() {
             "{dropped:?} {child:?}"
         );
     }
+}
+
+#[test]
+fn an_open_s_owned_tables_are_identifiers_each_named_once() {
+    let names = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
+    let owned = super::owned(names(&["orders", "orders__items"])).unwrap();
+    assert_eq!(owned, [Arc::from("orders"), Arc::from("orders__items")]);
+    assert!(super::owned(Vec::new()).unwrap().is_empty());
+    assert!(matches!(
+        super::owned(names(&["orders", "orders"])),
+        Err(Invalid::Duplicate(_))
+    ));
+    assert!(matches!(
+        super::owned(names(&[""])),
+        Err(Invalid::Rejected { .. })
+    ));
 }

@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::Arc;
 
 use arrow_array::RecordBatch;
 use rdlt_connector::merge::{Merged, failed, merge_children_sparse, merge_sparse};
@@ -348,11 +349,16 @@ impl Store {
             table.tombstones = Vec::new();
         }
         for dropped in &meta.drop_tables {
-            self.tables.remove(&*dropped.name);
-            if self.names.get(&dropped.path).map(String::as_str) == Some(&*dropped.name) {
-                self.names.remove(&dropped.path);
-            }
+            self.tables.remove(&**dropped);
+            self.names.retain(|_, name| **name != **dropped);
         }
+    }
+
+    /// The identifiers of the tables `pipeline` owns.
+    pub(super) fn owned_by(&self, pipeline: &PipelineId) -> Vec<Arc<str>> {
+        let owns = |table: &Table| table.owner.as_ref() == Some(pipeline);
+        let owned = self.tables.iter().filter(|(_, table)| owns(table));
+        owned.map(|(name, _)| Arc::from(name.as_str())).collect()
     }
 
     /// Refuses `meta` where a table whose generation it swaps in, or which it drops, belongs to a
@@ -362,7 +368,7 @@ impl Store {
             .finish_generations
             .iter()
             .filter_map(|(path, _)| self.names.get(path).map(String::as_str));
-        let dropped = meta.drop_tables.iter().map(|dropped| &*dropped.name);
+        let dropped = meta.drop_tables.iter().map(|dropped| &**dropped);
         for name in swapped.chain(dropped) {
             if let Some(owner) = self.tables.get(name).and_then(|table| table.owner.as_ref())
                 && owner != pipeline

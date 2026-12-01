@@ -7,7 +7,7 @@
 use super::dropped::dropping_of;
 use super::evolving::GENERATION;
 use super::{Bench, commit, expect_rows, keyed, meta};
-use crate::commit::{CommitMeta, DroppedTable, Receipt};
+use crate::commit::{CommitMeta, Receipt};
 use crate::destination::{DestinationWriter, OpenedSession, TableRef};
 use crate::error::{Result, TABLE_OWNED};
 use crate::id::SegmentId;
@@ -88,10 +88,7 @@ impl Bench<'_> {
             &opened,
             CommitMeta {
                 finish_generations: vec![(base.path.clone(), GENERATION)],
-                drop_tables: vec![DroppedTable {
-                    path: owned.path.clone(),
-                    name: owned.name.clone(),
-                }],
+                drop_tables: vec![owned.name.clone()],
                 ..meta(&[3], Vec::new())
             },
         );

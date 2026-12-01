@@ -87,6 +87,7 @@ impl rdlt_connector::Destination for Telling {
                 epoch: rdlt_connector::Epoch(1),
                 landed: None,
                 state: Vec::new(),
+                owned: Vec::new(),
             })
         })
     }

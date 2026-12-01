@@ -32,6 +32,7 @@ impl Destination for Sink {
                 epoch: Epoch(1),
                 landed: None,
                 state: Vec::new(),
+                owned: Vec::new(),
             })
         })
     }

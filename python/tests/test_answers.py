@@ -144,7 +144,7 @@ class _Answering:
         """A session of `opened`, kept as `session`."""
         del context
         self.session = self.opened()
-        return Opened(self.session, 1, None, [])
+        return Opened(self.session, 1, None, [], [])
 
     def published(self, table: object) -> Iterator[pa.RecordBatch]:
         """What a table published: nothing."""
@@ -272,7 +272,7 @@ def test_a_session_whose_open_answered_what_rdlt_cannot_tell_is_closed(
 
     def opening(context: object) -> Opened:
         del context
-        return Opened(session, 1, cast("Any", landed), cast("Any", state))
+        return Opened(session, 1, cast("Any", landed), cast("Any", state), [])
 
     instance.open = opening
     with pytest.raises(TypeError):

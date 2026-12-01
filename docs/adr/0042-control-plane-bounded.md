@@ -213,7 +213,9 @@ to be taken on trust either. Without the rules below:
     key and change time is refused as `state_invalid`, naming the missing field: nothing
     published keeps such state.
   - A reset is how a pipeline recovers, so it checks no recorded name: it forgets what it resets,
-    and drops a table only under a name the rules admit, never one under a reserved prefix.
+    and drops a table only under a name the rules admit, never one under a reserved prefix. A
+    reset of the whole pipeline reads no record at all: it deletes each by its key, and drops the
+    tables the destination names as the pipeline's under the same rule.
 - **A connector's failure steers retries only as far as the engine allows.** Only a rate limit
   keeps the wait it asks for, held between the retry policy's first and longest delays. A fence
   is a destination session's alone, and a stop ends a read cleanly only where the engine stopped

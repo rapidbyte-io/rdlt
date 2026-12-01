@@ -164,7 +164,7 @@ class Writing:
         return object()
 class Opening:
     def open(self, pipeline):
-        return Writing(), '{\"epoch\": 1, \"landed\": null, \"state\": []}'
+        return Writing(), '{\"epoch\": 1, \"landed\": null, \"state\": [], \"owned\": []}'
 def held():
     if hold.is_set():
         release.wait(10)

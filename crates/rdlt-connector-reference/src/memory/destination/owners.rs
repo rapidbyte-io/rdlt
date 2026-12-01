@@ -1,5 +1,7 @@
 //! Who owns the store's tables: claims, and the owner check every table a commit touches passes.
 
+use std::sync::Arc;
+
 use rdlt_connector::prelude::*;
 use rdlt_connector::{Epoch, PipelineId, TablePath, TableRef};
 
@@ -81,6 +83,15 @@ impl Store {
         );
     }
 
+    /// The identifiers of the tables `pipeline` owns.
+    pub(super) fn owned_by(&self, pipeline: &PipelineId) -> Vec<Arc<str>> {
+        self.tables
+            .iter()
+            .filter(|(_, table)| table.owner.as_ref() == Some(pipeline))
+            .map(|(name, _)| Arc::from(name.as_str()))
+            .collect()
+    }
+
     /// The table `name`, which `pipeline` owns; another pipeline's is refused as `table_owned`,
     /// and one no pipeline owns, as a table dropped since, as `table_unowned`.
     pub(super) fn owned(&self, pipeline: &PipelineId, name: &str) -> Result<&Table> {
@@ -111,7 +122,7 @@ impl Store {
         let dropped = meta
             .drop_tables
             .iter()
-            .map(|dropped| &*dropped.name)
+            .map(|dropped| &**dropped)
             .filter(|name| self.tables.contains_key(*name));
         for name in swapped.chain(dropped) {
             self.owned(pipeline, name)?;

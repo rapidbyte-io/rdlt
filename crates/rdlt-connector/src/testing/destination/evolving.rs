@@ -314,7 +314,9 @@ pub(super) fn inapplicable(destination: &dyn Destination, id: &str) -> Option<&'
             Some("the destination keeps no column an update leaves unchanged")
         }
         "D-HIST" if !capabilities.write_modes.history => Some("the destination keeps no history"),
-        "D-DROP" if !capabilities.drop_tables => Some("the destination drops no tables"),
+        "D-DROP" | "D-CLEAR" if !capabilities.drop_tables => {
+            Some("the destination drops no tables")
+        }
         "D-WRITERS" if capabilities.max_parallel_writers.get() < 2 => {
             Some("the destination runs one writer at a time")
         }

@@ -202,16 +202,23 @@ pub(crate) enum Verb {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum StateAction {
-    /// Resets streams: their positions, or with --tables their tables too.
+    /// Resets streams: their positions, or with --tables their tables too; or with --all a whole
+    /// pipeline whose state no run reads.
     Reset {
         /// The pipeline's document.
         document: PathBuf,
         /// The streams reset.
-        #[arg(required = true)]
+        #[arg(required_unless_present = "all")]
         streams: Vec<String>,
         /// Drops the streams' tables too.
         #[arg(long)]
         tables: bool,
+        /// Resets the whole pipeline whose state no run reads: deletes every record of it and drops
+        /// every table the destination names as the pipeline's; it needs --tables, and state a run
+        /// reads is refused once the pipeline's older sessions are fenced, so a run in progress
+        /// ends.
+        #[arg(long, conflicts_with = "streams", requires = "tables")]
+        all: bool,
     },
 }
 

@@ -94,6 +94,7 @@ A certification cut at its timeout reports what it saw: the clauses already chec
 | `D-WRITERS` | table writers of one table, as many as the destination runs writers at once, stage at the same time, and a commit publishes what each staged | the destination runs one writer at a time |
 | `D-OWNED` | a table belongs to the pipeline that created it: another pipeline's schema change or writer is refused as table_owned, its generation swap too unless it changes nothing, and the owner keeps loading it | — |
 | `D-DROP` | a commit drops the tables it names, leaving nothing of them, and releases them: dropping again changes nothing, a session fenced before cannot claim them again, another pipeline may create a table of the name, and dropping another pipeline's table is refused as table_owned | the destination drops no tables |
+| `D-CLEAR` | an open names every table its pipeline owns and none of another pipeline's, and a commit dropping them and deleting every record of the pipeline's state, one of another format among them, leaves the pipeline no table and no record | the destination drops no tables |
 | `D-FENCE` | a session opened before the latest one cannot commit | — |
 
 ## Kill (`K`)

@@ -79,9 +79,9 @@ pub(super) fn commit(
             !meta.segments.contains(file.segment) && !meta.abandoned.contains(file.segment)
         });
         // A dropped table is the session's no longer, until it creates the table again.
-        for dropped in &meta.drop_tables {
-            shared.names.remove(&path_key(&dropped.path));
-        }
+        shared
+            .names
+            .retain(|_, name| !meta.drop_tables.iter().any(|dropped| **dropped == **name));
     }
     // The manifest is durable: what it no longer lists is read by nothing that follows it. What
     // cannot be removed now is removed by the next open.
@@ -146,7 +146,7 @@ fn prune(dir: &Dir, paths: &[String]) {
 /// identifier, before any becomes part of a path or of the manifest.
 fn named(meta: &CommitMeta) -> Result<()> {
     for dropped in &meta.drop_tables {
-        tables::named(&dropped.name)?;
+        tables::named(dropped)?;
     }
     for child in &meta.child_tables {
         tables::named(&child.table)?;
@@ -167,7 +167,7 @@ fn put(
     meta: &CommitMeta,
 ) -> Result<Receipt> {
     // A table the session created again since it dropped it is dropped no longer.
-    let dropping = |name: &String| meta.drop_tables.iter().any(|table| *table.name == **name);
+    let dropping = |name: &String| meta.drop_tables.iter().any(|table| **table == **name);
     for name in names.values().filter(|name| !dropping(name)) {
         manifest.dropped.remove(name);
     }
@@ -242,10 +242,10 @@ pub(super) fn remove<'a>(dir: &Dir, paths: impl Iterator<Item = &'a String>) {
 /// drops, each of which another pipeline must not own.
 fn finish(location: &Location, manifest: &mut Manifest, meta: &CommitMeta) -> Result<()> {
     for dropped in &meta.drop_tables {
-        if let Some(owner) = tables::owner(&location.rdlt, &dropped.name)?
+        if let Some(owner) = tables::owner(&location.rdlt, dropped)?
             && owner != location.pipeline.as_str()
         {
-            return Err(ConnectorError::table_owned(&dropped.name, &owner));
+            return Err(ConnectorError::table_owned(dropped, &owner));
         }
     }
     for (path, generation) in &meta.finish_generations {
@@ -258,9 +258,9 @@ fn finish(location: &Location, manifest: &mut Manifest, meta: &CommitMeta) -> Re
         table.tombstones.clear();
     }
     for dropped in &meta.drop_tables {
-        manifest.tables.remove(&*dropped.name);
-        manifest.paths.remove(&path_key(&dropped.path));
-        manifest.dropped.insert(dropped.name.to_string());
+        manifest.tables.remove(&**dropped);
+        manifest.paths.retain(|_, name| **name != **dropped);
+        manifest.dropped.insert(dropped.to_string());
     }
     Ok(())
 }

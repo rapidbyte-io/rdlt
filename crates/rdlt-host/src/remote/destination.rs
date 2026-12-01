@@ -75,16 +75,20 @@ impl Destination for RemoteDestination {
             let opened = connection
                 .call(deadline, "the open", client.open(request))
                 .await?;
-            // A record's key is a string of a control message, bounded as one.
-            for record in &opened.state {
+            // A record's key, and an owned table's identifier, is a string of a control message,
+            // bounded as one.
+            let strings = opened.state.iter().map(|record| &record.key);
+            for string in strings.chain(&opened.owned) {
                 connection
                     .options
                     .limits
-                    .admit_string(&record.key)
+                    .admit_string(string)
                     .map_err(|refusal| {
                         rdlt_connector::wire::frame_error(&rdlt_wire::WireError::Refused(refusal))
                     })?;
             }
+            let owned =
+                rdlt_connector::wire::owned(opened.owned).map_err(|error| invalid(&error))?;
             let landed = opened
                 .landed
                 .map(Receipt::try_from)
@@ -98,6 +102,7 @@ impl Destination for RemoteDestination {
                 epoch: Epoch(opened.epoch),
                 landed,
                 state: opened.state.into_iter().map(StateRecord::from).collect(),
+                owned,
             })
         })
     }

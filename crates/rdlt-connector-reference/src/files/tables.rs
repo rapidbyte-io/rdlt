@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use super::stored::Format;
 use super::{io, versions};
 use crate::limits::{CATALOG_BYTES, OWNER_BYTES, TABLE_NAME_BYTES, TEMPORARY_AGE};
-use crate::rooted::{self, Dir, Limit};
+use crate::rooted::{self, Dir, Kind, Limit};
 
 /// The code of an error for a table's lock another holder kept for the whole wait.
 pub(super) const LOCK_TIMEOUT: &str = "lock_timeout";
@@ -31,6 +31,11 @@ pub(super) const CATALOG_INVALID: &str = "catalog_invalid";
 const TABLES: &str = "tables";
 const LOCKS: &str = "locks";
 const TRASH: &str = "trash";
+
+/// The directory, in the destination's private directory, where each pipeline notes the tables it
+/// claimed: an empty file a table, in a directory of the pipeline's own, so an open reads its own
+/// pipeline's owner files alone.
+const CLAIMED: &str = "claimed";
 
 /// The file in a table's catalog naming the pipeline that owns it.
 const OWNER: &str = "owner";
@@ -146,6 +151,11 @@ pub(super) fn claim(rdlt: &Dir, name: &str, pipeline: &PipelineId) -> Result<()>
     let owner = if let Some(owner) = owner_of(&dir)? {
         owner
     } else {
+        // Noted before the owner file is made, so no table the pipeline owns goes unnoted: a
+        // note whose table another pipeline owns, or none, is passed over.
+        let claimed = claimed(rdlt, pipeline)?;
+        let noted = publish(&claimed, name, b"");
+        noted.map_err(io::failed("writing", &claimed.at(name)))?;
         let published = publish(&dir, OWNER, pipeline.as_str().as_bytes());
         published.map_err(io::failed("writing", &dir.at(OWNER)))?;
         // Whichever claim created the file, the file names the owner.
@@ -166,6 +176,55 @@ pub(super) fn owner(rdlt: &Dir, name: &str) -> Result<Option<String>> {
     match catalog(rdlt, name)? {
         Some(dir) => owner_of(&dir),
         None => Ok(None),
+    }
+}
+
+/// The identifiers of the tables whose owner file names `pipeline`, in order: of those the
+/// pipeline noted it claimed, so no other pipeline's owner file is read.
+pub(super) fn owned_by(rdlt: &Dir, pipeline: &PipelineId) -> Result<Vec<String>> {
+    let name = super::manifest::pipeline_dir(pipeline);
+    let claimed = match rdlt.walk([CLAIMED, name.as_str()]) {
+        Ok(claimed) => claimed,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(io::failed("opening", &rdlt.at(CLAIMED).join(&name))(error)),
+    };
+    let entries = claimed
+        .entries()
+        .map_err(io::failed("listing", claimed.path()))?;
+    let mut owned = Vec::new();
+    for (name, kind) in entries {
+        // Only a note is a table's: anything else there names none.
+        let noted = name.to_str().filter(|name| named(name).is_ok());
+        let Some(name) = noted.filter(|_| kind == Kind::File) else {
+            continue;
+        };
+        if owner(rdlt, name)?.as_deref() == Some(pipeline.as_str()) {
+            owned.push(name.to_owned());
+        }
+    }
+    owned.sort_unstable();
+    Ok(owned)
+}
+
+/// The directory of `pipeline`'s notes of the tables it claimed, created where missing.
+fn claimed(rdlt: &Dir, pipeline: &PipelineId) -> Result<Dir> {
+    let name = super::manifest::pipeline_dir(pipeline);
+    rdlt.walk_created([CLAIMED, name.as_str()])
+        .map_err(io::failed("creating", &rdlt.at(CLAIMED).join(&name)))
+}
+
+/// Removes `pipeline`'s note that it claimed the table `name`, where it has one.
+fn unnote(rdlt: &Dir, name: &str, pipeline: &PipelineId) -> Result<()> {
+    let dir = super::manifest::pipeline_dir(pipeline);
+    let claimed = match rdlt.walk([CLAIMED, dir.as_str()]) {
+        Ok(claimed) => claimed,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(io::failed("opening", &rdlt.at(CLAIMED).join(&dir))(error)),
+    };
+    match claimed.remove_file(name) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(io::failed("removing", &claimed.at(name))(error)),
     }
 }
 
@@ -252,16 +311,17 @@ pub(super) fn release(
 }
 
 /// Removes the catalog of the table `name`, which `pipeline` dropped: its columns and its owner,
-/// so any pipeline may create a table of that name again; the caller holds the catalog's lock.
+/// so any pipeline may create a table of that name again, and then the pipeline's note of it;
+/// the caller holds the catalog's lock.
 ///
 /// A catalog another pipeline owns by now is left alone. The catalog is first renamed out of
 /// place, so a reader never meets it half removed.
 pub(super) fn release_held(rdlt: &Dir, name: &str, pipeline: &PipelineId) -> Result<()> {
     let Some(catalog) = catalog(rdlt, name)? else {
-        return Ok(());
+        return unnote(rdlt, name, pipeline);
     };
     if owner_of(&catalog)?.is_some_and(|owner| owner != pipeline.as_str()) {
-        return Ok(());
+        return unnote(rdlt, name, pipeline);
     }
     let tables = rdlt
         .dir(TABLES)
@@ -272,7 +332,7 @@ pub(super) fn release_held(rdlt: &Dir, name: &str, pipeline: &PipelineId) -> Res
     let moved = rooted::unique("").map_err(io::failed("naming in", trash.path()))?;
     match tables.rename(name, &trash, &moved) {
         Ok(()) => {}
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound => return unnote(rdlt, name, pipeline),
         Err(error) => return Err(io::failed("moving", &tables.at(name))(error)),
     }
     tables
@@ -280,7 +340,9 @@ pub(super) fn release_held(rdlt: &Dir, name: &str, pipeline: &PipelineId) -> Res
         .map_err(io::failed("syncing", tables.path()))?;
     trash
         .remove_tree(&moved)
-        .map_err(io::failed("removing", &trash.at(&moved)))
+        .map_err(io::failed("removing", &trash.at(&moved)))?;
+    // Removed once the catalog is gone, so the table is never owned unnoted.
+    unnote(rdlt, name, pipeline)
 }
 
 /// Removes the catalogs releases that died left renamed out of place under `rdlt`.

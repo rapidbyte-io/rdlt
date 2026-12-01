@@ -93,7 +93,9 @@ pub use report::{
     FilteredRows, Flushes, Forgotten, PoolCounters, Report, RunStatus, ShredCounts, StreamReport,
     Trigger, Waited, Waits, WriterCounters,
 };
-pub use run::{Engine, ResetReport, ResetScope, RunControl, RunHandle, RunOutcome, StopMode};
+pub use run::{
+    Engine, ResetAllReport, ResetReport, ResetScope, RunControl, RunHandle, RunOutcome, StopMode,
+};
 pub use status::{
     Call, MemoryHeld, OpenWaits, Partitions, Phase, Quiet, Status, Step, StreamStatus, WriterCall,
     WriterStatus,

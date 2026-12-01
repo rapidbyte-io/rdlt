@@ -361,11 +361,12 @@ or `False` where `None` is, fails the call, naming the method.
 - **Destinations.** `@destination` takes its configuration. Its instance's `capabilities()` answers
   what it can store, a `Capabilities`, which `Capabilities.minimal()` starts and which it is where
   the class has none, as a Rust destination's `capabilities` does; capabilities Rust's cannot hold,
-  as no writers, are refused where they are made. Its `open(context)` answers an `Opened` holding a
-  `Session` whose `TableWriter`s stage what a commit publishes, each `flush()` answering
-  `WriteStats`. A commit is told a `CommitMeta`, whose `segments` and `abandoned` are `SegmentSet`s,
-  so `segment in meta["segments"]` says whether it publishes a segment; it decides with
-  `Fence(epoch, landed).decide(meta)` and answers its `Receipt`. A session's calls reach the class
+  as no writers, are refused where they are made. Its `open(context)` answers an `Opened` holding
+  the names of the tables the pipeline owns and a `Session`, whose `TableWriter`s stage what a
+  commit publishes, each `flush()` answering `WriteStats`. A commit is told a `CommitMeta`,
+  whose `segments` and `abandoned` are `SegmentSet`s, so `segment in meta["segments"]` says
+  whether it publishes a segment; it decides with `Fence(epoch, landed).decide(meta)` and answers
+  its `Receipt`, counting the rows its segments staged. A session's calls reach the class
   one at a time, in the order the Rust SDK made them where it made them one after another, and so do
   its writers' where it runs one writer, so it needs no lock of its own; one whose `capabilities()`
   says it runs more has its writers called at once, each writer's calls one at a time, and `commit`
@@ -499,7 +500,7 @@ capabilities, policies, transforms (SQL parsed and planned, a mask's key resolve
 references, placement and the handshake. The same checks run for `rdlt check`. Once a pipeline is
 built, no configuration error remains but one against what earlier runs committed, as a stream
 whose key differs from the key its table was created with. `pipeline.check()`, `discover()` and
-`reset(streams, scope)` are the administrative calls.
+`reset(streams, scope)` and `reset_all()` are the administrative calls.
 
 `pipeline.start()` returns a `Run`, a future of an `Outcome`; awaiting it runs the pipeline, and
 dropping it cancels the run. `run.events()` gives each subscriber its own stream of `Event`s
@@ -532,6 +533,7 @@ stops the run.
 | Follow the source until stopped, or for a set time | `until: forever` or `until: 10m` | `.until(Until::Forever)` or `.until(Until::For(duration))` on the pipeline |
 | Read on from the earliest data a source kept, rather than fail, when its retention dropped a read's place | `on_retention_loss: reset` | `.on_retention_loss(RetentionLoss::Reset)`, beside an incremental read |
 | Read a stream again from its beginning, or drop its tables | `rdlt state reset <doc> <streams…>` (with `--tables` to drop them) | `pipeline.reset(streams, ResetScope::Positions)` or `ResetScope::Tables` |
+| Start a whole pipeline again whose state no run reads | `rdlt state reset <doc> --all --tables` | `pipeline.reset_all()` |
 
 Every type here is at the root of `rdlt`. A column's setting overrides its stream's, a stream's
 overrides the pipeline's `defaults`.
@@ -613,9 +615,10 @@ code.
 - A full read reads every row again on each run, so a rerun of a full append appends a second
   copy. Merge, replace or an incremental read keeps one.
 - The destination is the only record of what loaded. Its state carries a format number, and a
-  build of another format refuses it as `state_invalid`. No reader of an older format is kept, and
-  a reset cannot clear state it cannot read, so such state is cleared outside rdlt
-  ([ADR 0041](docs/adr/0041-schemas-and-state-bounded.md)).
+  build of another format refuses it as `state_invalid`. No reader of an older format is kept: a
+  reset of the whole pipeline (`rdlt state reset <doc> --all --tables`, `pipeline.reset_all()`)
+  deletes such state and drops every table the pipeline owns, and the next run loads every stream
+  again ([ADR 0041](docs/adr/0041-schemas-and-state-bounded.md)).
 - A JSON record the shredder refuses (not JSON, not an object, a repeated key, or past a limit)
   fails the run without a retry. Every later run fails at it again until the record is fixed or
   removed at the source, and no dead-letter table takes it

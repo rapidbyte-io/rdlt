@@ -125,10 +125,13 @@ class Store:
     def __init__(self, database: sqlite3.Connection) -> None:
         self.database = database
 
-    def opened(self, pipeline: str) -> tuple[int, Receipt | None, list[Mapping[str, Json]]]:
+    def opened(
+        self, pipeline: str
+    ) -> tuple[int, Receipt | None, list[Mapping[str, Json]], list[str]]:
         """Raises `pipeline`'s epoch above every earlier open's, durably, answering what it opens.
 
-        That is the epoch, the receipt its fence row keeps and the pipeline's state records.
+        That is the epoch, the receipt its fence row keeps, the pipeline's state records and the
+        names of the tables it owns.
         """
         row = self.database.execute(
             "select epoch, landed from fence where pipeline = ?", (pipeline,)
@@ -144,7 +147,10 @@ class Store:
             "select record from state where pipeline = ?", (pipeline,)
         ).fetchall()
         state = cast("list[Mapping[str, Json]]", [json.loads(record) for (record,) in records])
-        return epoch, landed, state
+        owned = self.database.execute(
+            "select name from tables where owner = ? order by name", (pipeline,)
+        ).fetchall()
+        return epoch, landed, state, [name for (name,) in owned]
 
     def fence(self, pipeline: str) -> tuple[int, Receipt | None]:
         """`pipeline`'s fence row: its epoch and the receipt of its last commit that landed."""
@@ -313,8 +319,7 @@ class Store:
             self.database.execute(
                 "update kept set kind = 'published', generation = null where tbl = ?", (name,)
             )
-        for dropped in meta["drop_tables"]:
-            name = str(dropped["name"])
+        for name in meta["drop_tables"]:
             self.database.execute("delete from tables where name = ?", (name,))
             self.database.execute("delete from names where name = ?", (name,))
             self.database.execute("delete from kept where tbl = ?", (name,))
@@ -325,7 +330,7 @@ class Store:
         """Refuses `meta` where a table it swaps a generation into, or drops, is another's."""
         swapped = [path for path, _ in cast("list[tuple[Json, int]]", meta["finish_generations"])]
         names = [self.named(pipeline, path) for path in swapped]
-        dropped = [str(table["name"]) for table in meta["drop_tables"]]
+        dropped = list(meta["drop_tables"])
         for name in [*names, *dropped]:
             if name is not None and self.table(name) is not None:
                 self.owned(pipeline, name)

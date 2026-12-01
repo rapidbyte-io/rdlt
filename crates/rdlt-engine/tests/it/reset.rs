@@ -750,3 +750,138 @@ async fn a_reset_drops_no_table_another_stream_records() {
     assert!(report.dropped.is_empty(), "{report:?}");
     assert_eq!(published_ids(store, "a"), [1]);
 }
+
+/// A record of another format, as a version of rdlt that wrote another would have left it.
+fn other_format() -> StateRecord {
+    StateRecord {
+        key: rdlt_connector::StateKey::Epoch.encode(),
+        value: br#"{"v":6,"entry":{"epoch":1}}"#.to_vec().into(),
+    }
+}
+
+/// A record of this format naming a table by an identifier no destination's rules give, as a
+/// destination whose rules changed would hold it.
+fn ungiven_name() -> StateRecord {
+    StateEntry::Names {
+        table: TablePath::new(["planted"]).expect("a valid path"),
+        physical: "Not Given".into(),
+        names: rdlt_connector::NameMap::default(),
+    }
+    .to_record()
+}
+
+/// Commits `record` into the state of pipeline `name` in `store` at `target`.
+async fn planted(target: Target, name: &str, store: &str, record: StateRecord) {
+    let destination = target.destination(store).await;
+    let context = OpenContext {
+        pipeline: rdlt_connector::PipelineId::parse(name).expect("a valid pipeline id"),
+    };
+    let mut opened = destination.open(&context).await.expect("the open succeeds");
+    let meta = CommitMeta {
+        key: rdlt_connector::CommitKey {
+            epoch: opened.epoch,
+            seq: 1,
+        },
+        after: opened.landed.as_ref().map(|landed| landed.key),
+        segments: rdlt_connector::SegmentSet::new(),
+        abandoned: rdlt_connector::SegmentSet::new(),
+        state_delta: vec![rdlt_connector::StateChange::Put(record)],
+        finish_generations: Vec::new(),
+        child_tables: Vec::new(),
+        drop_tables: Vec::new(),
+    };
+    opened
+        .session
+        .commit(&meta)
+        .await
+        .expect("the record commits");
+    opened.session.close().await.expect("the session closes");
+}
+
+#[tokio::test]
+async fn state_no_run_reads_is_cleared_with_every_table_of_its_pipeline() {
+    // State of another format, which no stream reset reads either, and state naming a table by
+    // an identifier the destination's rules do not give, which a stream reset of a stream
+    // whose source cannot read again would leave.
+    let cases = [
+        ("unreadable", other_format as fn() -> StateRecord, true),
+        ("ungiven", ungiven_name, false),
+    ];
+    for (name, record, undecoded) in cases {
+        cleared(name, record, undecoded).await;
+    }
+}
+
+/// Loads pipeline `name` at every target in process, plants `record` in its state, and resets
+/// the pipeline whole, which a run refuses first, as a stream reset does where the state does
+/// not decode, `undecoded`.
+async fn cleared(name: &'static str, record: fn() -> StateRecord, undecoded: bool) {
+    each(Target::IN_PROCESS, |target| async move {
+        let store = format!("reset_{name}");
+        let store = store.as_str();
+        load(target, name, store).await;
+        planted(target, name, store, record()).await;
+        let plan = pipeline(name, [stream("events").read(ReadMode::Incremental)]);
+        let refused = engine(commit_every(16))
+            .run(plan, log(name).await, target.destination(store).await)
+            .await;
+        let code = refused.error.as_ref().and_then(rdlt_engine::Error::code);
+        assert_eq!(code, Some(codes::STATE_INVALID), "{target:?}");
+        if undecoded {
+            let refused = engine(commit_every(16))
+                .reset(
+                    name,
+                    &["events"],
+                    ResetScope::Tables,
+                    log(name).await,
+                    target.destination(store).await,
+                )
+                .await
+                .expect_err("a stream reset reads the state it resets");
+            assert_eq!(refused.code(), Some(codes::STATE_INVALID), "{target:?}");
+        }
+        let report = engine(commit_every(16))
+            .reset_all(name, target.destination(store).await)
+            .await
+            .unwrap_or_else(|error| panic!("{target:?}: the reset commits: {error}"));
+        assert_eq!(report.dropped.len(), 1, "{target:?}: {report:?}");
+        assert!(report.deleted > 1, "{target:?}: {report:?}");
+        load(target, name, store).await;
+        assert_eq!(offsets(target, store), [0, 1, 2, 3], "{target:?}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_pipeline_reset_whole_is_refused_where_a_run_reads_its_state() {
+    let (name, store) = ("whole_readable", "reset_whole_readable");
+    load(Target::Memory, name, store).await;
+    let refused = engine(commit_every(16))
+        .reset_all(name, Target::Memory.destination(store).await)
+        .await
+        .expect_err("a run reads the state");
+    let code = refused.code().map(rdlt_engine::Code::as_str);
+    assert_eq!(code, Some("reset_readable"), "{refused}");
+    assert_eq!(refused.kind(), ErrorKind::Config);
+    assert!(refused.to_string().contains("--tables"), "{refused}");
+    // Nothing was cleared: a run reads on where the last left off, into the table it loaded.
+    load(Target::Memory, name, store).await;
+    assert_eq!(offsets(Target::Memory, store), [0, 1, 2, 3]);
+}
+
+#[tokio::test]
+async fn a_pipeline_reset_whole_is_refused_where_its_destination_drops_no_tables() {
+    let (name, store) = ("whole_undropped", "reset_whole_undropped");
+    load(Target::Memory, name, store).await;
+    let undropping = limited(Target::Memory.destination(store).await, |capabilities| {
+        capabilities.drop_tables = false;
+    });
+    let refused = engine(commit_every(16))
+        .reset_all(name, undropping)
+        .await
+        .expect_err("the destination drops no tables");
+    assert_eq!(refused.code(), Some(codes::DROP_UNSUPPORTED));
+    // Nothing was fenced or cleared: a run reads on where the last left off.
+    load(Target::Memory, name, store).await;
+    assert_eq!(offsets(Target::Memory, store), [0, 1, 2, 3]);
+}

@@ -556,6 +556,7 @@ impl Connector for Fake {
             epoch: 1,
             landed: None,
             state: Vec::new(),
+            owned: Vec::new(),
         }))
     }
 

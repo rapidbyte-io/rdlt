@@ -13,7 +13,9 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use rdlt_connector::{Catalog, Destination, Role, Source, StreamName};
-use rdlt_engine::{Engine, EngineConfig, Env, PipelinePlan, ResetReport, ResetScope, SystemEnv};
+use rdlt_engine::{
+    Engine, EngineConfig, Env, PipelinePlan, ResetAllReport, ResetReport, ResetScope, SystemEnv,
+};
 use rdlt_host::{Placed, Provider as _, ProviderError};
 use serde::Serialize;
 use tokio::sync::broadcast;
@@ -368,6 +370,26 @@ impl Pipeline {
         let (source, destination) = (Arc::clone(&self.source), Arc::clone(&self.destination));
         let engine = self.engine();
         let resetting = engine.reset(pipeline, &names, scope, source, destination);
+        resetting.await.map_err(Error::engine)
+    }
+
+    /// Resets the whole pipeline whose state no run reads in one commit: deletes every record of
+    /// its state, whatever the record holds, and drops every table the destination names as its
+    /// own.
+    ///
+    /// It is how a pipeline whose state no run reads, as state of another format, starts again:
+    /// the next run loads every stream from its beginning. The reset opens the destination, which
+    /// fences every run of the pipeline in progress.
+    ///
+    /// # Errors
+    ///
+    /// The engine's refusal, as `drop_unsupported` where the destination drops no tables, or as
+    /// `reset_readable` where a run reads the state, whose streams [`Pipeline::reset`] resets;
+    /// or the destination's failure.
+    pub async fn reset_all(&self) -> Result<ResetAllReport, Error> {
+        let destination = Arc::clone(&self.destination);
+        let engine = self.engine();
+        let resetting = engine.reset_all(self.plan.pipeline(), destination);
         resetting.await.map_err(Error::engine)
     }
 

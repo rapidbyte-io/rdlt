@@ -726,6 +726,10 @@ struct VaultConfig {
     /// Counts in a receipt none of a change stream's deletes, as a destination that counts the
     /// rows it wrote does.
     count_upserts: bool,
+    /// Names no table at open, though its pipeline owns some.
+    forget_owned: bool,
+    /// Names every pipeline's tables at open as its own.
+    owned_by_all: bool,
     republish: bool,
     forget_state: bool,
     ignore_deletes: bool,
@@ -1035,6 +1039,17 @@ impl VaultConfig {
         }
     }
 
+    /// The tables an open names `pipeline`'s: those it owns, as `forget_owned` and
+    /// `owned_by_all` break it.
+    fn owned(&self, store: &VaultStore, pipeline: &PipelineId) -> Vec<Arc<str>> {
+        if self.forget_owned {
+            return Vec::new();
+        }
+        let owners = store.owners.iter();
+        let owned = owners.filter(|(_, owner)| self.owned_by_all || *owner == pipeline);
+        owned.map(|(name, _)| Arc::from(name.as_str())).collect()
+    }
+
     /// The epoch an open reports for the session it opened at `epoch`: always the first under
     /// `static_epoch`.
     fn reported(&self, epoch: u64) -> Epoch {
@@ -1306,15 +1321,17 @@ impl DestinationConnector for Vault {
             epoch,
             tombstones: Mutex::default(),
         };
-        let landed = {
+        let (landed, owned) = {
             let shared = self.stores.shared.lock();
-            self.config.landed(&shared, &self.stores, &context.pipeline)
+            let landed = self.config.landed(&shared, &self.stores, &context.pipeline);
+            (landed, self.config.owned(&shared, &context.pipeline))
         };
         Ok(Opened {
             session,
             epoch: reported,
             landed,
             state,
+            owned,
         })
     }
 }
@@ -1373,7 +1390,7 @@ impl VaultSession {
             .drop_tables
             .iter()
             .filter(|_| !self.config.drop_others)
-            .map(|dropped| dropped.name.to_string());
+            .map(ToString::to_string);
         swapped.chain(dropped).find_map(|name| {
             let owner = store.owners.get(&name)?;
             (*owner != self.pipeline).then(|| {
@@ -1433,7 +1450,7 @@ impl VaultSession {
             return;
         }
         for dropped in &meta.drop_tables {
-            let name = dropped.name.to_string();
+            let name = dropped.to_string();
             store.published.remove(&name);
             store.generations.retain(|(table, _), _| *table != name);
             store.columns.remove(&name);
@@ -1746,7 +1763,7 @@ impl Session for VaultSession {
                 .named(&child.table, merge_columns(&child.merge))?;
         }
         for dropped in &meta.drop_tables {
-            self.config.named(&dropped.name, [])?;
+            self.config.named(dropped, [])?;
         }
         let mut store = self.stores.shared.lock();
         let current = self.config.epoch(&store, &self.stores, &self.pipeline);
@@ -2485,14 +2502,16 @@ const BROKEN: &[(&str, &[&str])] = &[
     ("widen_published_through_text", &["D-SCHEMA"]),
     ("refuse_check", &["D-CHECK"]),
     ("lose_writers", &["D-WRITERS"]),
-    ("keep_dropped", &["D-DROP"]),
-    ("keep_owner", &["D-DROP"]),
+    ("keep_dropped", &["D-DROP", "D-CLEAR"]),
+    ("keep_owner", &["D-DROP", "D-CLEAR"]),
     ("drop_others", &["D-DROP"]),
     ("swap_others", &["D-OWNED"]),
     ("stale_claims", &["D-DROP"]),
     ("miscount", &["D-COMMIT"]),
     ("count_appended", &["D-COMMIT"]),
     ("count_upserts", &["D-COMMIT"]),
+    ("forget_owned", &["D-CLEAR"]),
+    ("owned_by_all", &["D-CLEAR"]),
     ("republish", &["D-LANDED", "D-RETRY"]),
     ("ignore_after", &["D-LANDED"]),
     ("uncoded_stale", &["D-LANDED"]),
@@ -2501,7 +2520,7 @@ const BROKEN: &[(&str, &[&str])] = &[
     ("shared_landed", &["D-LANDED", "D-RETRY"]),
     ("shared_state", &["D-STATE"]),
     ("forget_state", &["D-STATE"]),
-    ("ignore_deletes", &["D-STATE"]),
+    ("ignore_deletes", &["D-STATE", "D-CLEAR"]),
     ("keep_staging", &["D-COMMIT", "D-DISCARD", "D-REPLACE"]),
     ("keep_abandoned", &["D-DISCARD"]),
     ("no_fence", &["D-FENCE"]),
@@ -2710,7 +2729,7 @@ async fn change_clauses_check_only_what_a_destination_declares_it_does() {
     // Each broken behavior goes unchecked where the destination declares it does not do it.
     let cases: [(&[&str], &[&str]); 7] = [
         (&["no_replace", "keep_replaced_tombstones"], &["D-REPLACE"]),
-        (&["no_drops", "keep_dropped"], &["D-DROP"]),
+        (&["no_drops", "keep_dropped"], &["D-DROP", "D-CLEAR"]),
         (
             &["no_change_merges", "ignore_seq_guard"],
             &["D-DELETE", "D-PARTIAL", "D-TRUNCATE"],

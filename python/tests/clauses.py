@@ -43,6 +43,7 @@ DESTINATION_UNMET = [
     "D-CHILDREN",
     "D-WRITERS",
     "D-DROP",
+    "D-CLEAR",
 ]
 """The clauses the append-only sqlite3 destination declares it does not meet, each saying why.
 
@@ -79,6 +80,7 @@ DESTINATION_PASSED = [
     "D-WRITERS",
     "D-OWNED",
     "D-DROP",
+    "D-CLEAR",
     "D-FENCE",
     "K-DESTINATION",
 ]

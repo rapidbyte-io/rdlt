@@ -24,6 +24,8 @@ message OpenResponse {
   optional Receipt landed = 3;
   // Every committed state record of the pipeline, with distinct keys.
   repeated StateRecord state = 4;
+  // The identifiers of the tables whose owner record names the pipeline, each once.
+  repeated string owned = 5;
 }
 
 // The key rows of a merged table are matched by.
@@ -249,19 +251,11 @@ message CommitMeta {
   repeated FinishGeneration finish_generations = 5;
   // The child tables it replaces rows of.
   repeated ChildTable child_tables = 6;
-  // The tables it drops.
-  repeated DroppedTable drop_tables = 7;
+  // The identifiers of the tables it drops.
+  repeated string drop_tables = 7;
   // The segments of the attempt abandoned since its last commit, whose staged rows it removes;
   // ascending, disjoint, not adjacent, and none among `segments`.
   repeated SegmentRange abandoned = 8;
-}
-
-// A table a commit drops.
-message DroppedTable {
-  // Its path, as the pipeline's state names it.
-  TablePath path = 1;
-  // Its identifier in the destination.
-  string name = 2;
 }
 
 // Commits in a session.

@@ -1,7 +1,6 @@
 //! `D-DROP`: a commit drops the tables it names, releasing them to any pipeline.
 
 use super::{Bench, commit, expect_rows, meta, try_commit};
-use crate::commit::DroppedTable;
 use crate::error::{ConnectorError, ConnectorErrorKind, TABLE_OWNED};
 use crate::id::{PipelineId, SegmentId};
 use crate::testing::{Violation, bounded};
@@ -73,10 +72,7 @@ impl Bench<'_> {
 /// A commit that drops `table`.
 pub(super) fn dropping_of(table: &TableRef) -> CommitMeta {
     CommitMeta {
-        drop_tables: vec![DroppedTable {
-            path: table.path.clone(),
-            name: table.name.clone(),
-        }],
+        drop_tables: vec![table.name.clone()],
         ..meta(&[], Vec::new())
     }
 }

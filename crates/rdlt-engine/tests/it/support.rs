@@ -26,8 +26,8 @@ use rdlt_connector::{
 use rdlt_connector_reference::{GeneratorSource, MemoryDestination, published};
 use rdlt_engine::{
     CommitPolicy, ComputePool, Cores, Engine, EngineConfig, EngineConfigBuilder, Env, Event,
-    EventKind, Job, PipelinePlan, ResetReport, ResetScope, RunControl, RunHandle, RunOutcome,
-    Sleep, Status, StreamPlan, SystemEnv,
+    EventKind, Job, PipelinePlan, ResetAllReport, ResetReport, ResetScope, RunControl, RunHandle,
+    RunOutcome, Sleep, Status, StreamPlan, SystemEnv,
 };
 use serde_json::{Value, json};
 
@@ -329,6 +329,20 @@ impl TestEngine {
         let reset = self
             .engine
             .reset(&pipeline, &streams, scope, source, destination);
+        tokio::time::timeout(LIMIT, reset)
+            .await
+            .expect("the reset ends within the test's limit")
+    }
+
+    /// Resets the whole of `pipeline` in `destination`, failing the test if it has not ended
+    /// within [`LIMIT`].
+    pub(crate) async fn reset_all(
+        &self,
+        pipeline: &str,
+        destination: Arc<dyn Destination>,
+    ) -> Result<ResetAllReport, rdlt_engine::Error> {
+        let pipeline = PipelineId::parse(pipeline).expect("a valid pipeline id");
+        let reset = self.engine.reset_all(&pipeline, destination);
         tokio::time::timeout(LIMIT, reset)
             .await
             .expect("the reset ends within the test's limit")

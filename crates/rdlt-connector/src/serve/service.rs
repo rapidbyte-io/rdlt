@@ -297,6 +297,7 @@ impl Connector for Service {
             epoch: opened.epoch.0,
             landed: opened.landed.as_ref().map(v1::Receipt::from),
             state: opened.state.iter().map(v1::StateRecord::from).collect(),
+            owned: opened.owned.iter().map(ToString::to_string).collect(),
         }))
     }
 

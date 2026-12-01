@@ -38,8 +38,8 @@ pub struct OpenContext {
     pub pipeline: PipelineId,
 }
 
-/// A session a destination opened: the new epoch, the last commit that landed and the committed
-/// state records.
+/// A session a destination opened: the new epoch, the last commit that landed, the committed
+/// state records and the tables the pipeline owns.
 #[derive(Debug)]
 pub struct Opened<S> {
     /// The session.
@@ -51,6 +51,10 @@ pub struct Opened<S> {
     pub landed: Option<Receipt>,
     /// Every committed state record of the pipeline.
     pub state: Vec<StateRecord>,
+    /// The identifiers of the tables whose owner record names the pipeline, each once, whether
+    /// or not its state records them: a reset of the whole pipeline drops them (clause
+    /// `D-CLEAR`).
+    pub owned: Vec<Arc<str>>,
 }
 
 /// A destination table, as the engine names it.
@@ -300,7 +304,8 @@ pub trait DestinationConnector: Sized + Send + Sync + 'static {
     /// Verifies connectivity and permissions; must succeed exactly when opening can.
     fn check(&self) -> impl Future<Output = Result<()>> + Send;
 
-    /// Atomically increments the pipeline's epoch and returns it with the committed state.
+    /// Atomically increments the pipeline's epoch and returns it with the committed state and
+    /// the tables the pipeline owns.
     ///
     /// The epoch is above every epoch an open of the pipeline returned before, whatever commits
     /// since dropped its tables or deleted its state: rows are identified by the epoch that wrote
@@ -422,6 +427,8 @@ pub struct OpenedSession {
     /// Every committed state record of the pipeline, with distinct keys: the engine refuses state
     /// holding a key twice.
     pub state: Vec<StateRecord>,
+    /// The identifiers of the tables whose owner record names the pipeline, each once.
+    pub owned: Vec<Arc<str>>,
 }
 
 impl std::fmt::Debug for OpenedSession {
@@ -430,6 +437,7 @@ impl std::fmt::Debug for OpenedSession {
             .field("epoch", &self.epoch)
             .field("landed", &self.landed)
             .field("state", &self.state.len())
+            .field("owned", &self.owned.len())
             .finish_non_exhaustive()
     }
 }

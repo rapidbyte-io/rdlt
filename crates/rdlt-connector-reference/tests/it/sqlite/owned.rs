@@ -1,6 +1,6 @@
 //! A session touches only tables its pipeline owns, and never the catalog's.
 
-use rdlt_connector::{ChildTable, DroppedTable, GenerationId, MergeKey, RootKey};
+use rdlt_connector::{ChildTable, GenerationId, MergeKey, RootKey};
 
 use super::kit::{Shared, by_id, config, generation, refusal, table};
 
@@ -18,11 +18,8 @@ const RESERVED: [&str; 9] = [
     "Orders",
 ];
 
-fn dropped(name: &str) -> DroppedTable {
-    DroppedTable {
-        path: table(name, name, false).path,
-        name: name.into(),
-    }
+fn dropped(name: &str) -> std::sync::Arc<str> {
+    name.into()
 }
 
 /// `child` listed as a child table of `root`, which it follows by its `id`.
@@ -100,10 +97,7 @@ async fn a_name_holding_a_nul_is_refused_before_any_statement_names_it() {
         let writer = session.session.session.writer(&named).await.map(drop);
         assert_eq!(refusal(writer), config("table_name_reserved"), "{name:?}");
         let mut drop = session.meta(&[]);
-        drop.drop_tables = vec![DroppedTable {
-            path: named.path.clone(),
-            name: name.into(),
-        }];
+        drop.drop_tables = vec![name.into()];
         let outcome = session.commit(&drop).await;
         assert_eq!(refusal(outcome), config("table_name_reserved"), "{name:?}");
     }
@@ -170,7 +164,6 @@ async fn replaced_beside_a_namesake(dropping: bool) -> (Vec<i64>, Vec<String>) {
     if dropping {
         let mut drop = b.meta(&[]);
         drop.drop_tables = vec![dropped("orders_abc234")];
-        drop.drop_tables[0].path = namesake.path.clone();
         b.commit(&drop).await.expect("the drop lands");
     }
     let mut finish = a.meta(&[]);

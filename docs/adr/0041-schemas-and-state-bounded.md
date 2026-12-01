@@ -135,12 +135,17 @@ Rejected:
 
 - A document nested to the limit loads and opens again; one nested deeper is refused where it
   arrives. The wire carries schemas nested to the limit in frames too.
-- State and files catalogs of another format are refused and must be cleared; a reset reads
-  the state it resets, so it cannot clear state it cannot read. State it reads but refuses, as a
-  column recorded in a form no load writes, a reset with the stream's tables clears, and the next
-  run loads the stream again from its beginning; state no reset reads, as state of another format,
-  an operator deletes with the pipeline's tables using the destination's own tools. The command
-  line's hint for `state_invalid` says both, the reset first.
+- State and files catalogs of another format are refused and must be cleared. State the engine
+  reads but refuses, as a column recorded in a form no load writes, a reset with the stream's
+  tables clears, and the next run loads the stream again from its beginning. A stream's reset
+  reads the state it resets, so state no run reads, as state of another format, is cleared by a
+  reset of the whole pipeline (ADR 0033): it deletes every record by its key, and drops every
+  table the destination names as the pipeline's, and the next run loads every stream again. So
+  is state that decodes but records a name the destination's rules do not give, which a run
+  refuses alike. It refuses state a run reads as `reset_readable`, whose message names the stream
+  reset: on such state it would drop the tables of a stream whose source cannot read again, which
+  a stream reset refuses. The run's message names the pipeline reset, and the command line's hint
+  for `state_invalid` names both, the stream's first.
 - A stream whose table would pass the schema columns stops at its change, typed, until its table
   is reset or its policy discards new columns; more memory raises the limit.
 - A normalized stream with more array paths than its child table limit stops, typed; at the least

@@ -153,7 +153,7 @@ class Staging:
         """A session of the memory destination, counted."""
         opened = self.memory.open(context)
         session = _StagingSession(opened.session, self.store, fails=self.fails)
-        return Opened(session, opened.epoch, opened.landed, opened.state)
+        return Opened(session, opened.epoch, opened.landed, opened.state, opened.owned)
 
 
 @stream(primary_key="id", partitions=lambda: ["lower", "upper"])

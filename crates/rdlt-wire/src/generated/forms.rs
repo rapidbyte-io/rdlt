@@ -345,7 +345,7 @@ pub(crate) static COMMIT_META: Form = Form {
         },
         Field {
             number: 7,
-            kind: Kind::Message(&DROPPED_TABLE),
+            kind: Kind::String,
             repeated: true,
         },
         Field {
@@ -571,24 +571,6 @@ pub(crate) static DONE: Form = Form {
     name: "Done",
     size: size_of::<v1::Done>(),
     fields: &[],
-};
-
-/// The form of `DroppedTable`.
-pub(crate) static DROPPED_TABLE: Form = Form {
-    name: "DroppedTable",
-    size: size_of::<v1::DroppedTable>(),
-    fields: &[
-        Field {
-            number: 1,
-            kind: Kind::Message(&TABLE_PATH),
-            repeated: false,
-        },
-        Field {
-            number: 2,
-            kind: Kind::String,
-            repeated: false,
-        },
-    ],
 };
 
 /// The form of `Duration`.
@@ -1054,6 +1036,11 @@ pub(crate) static OPEN_RESPONSE: Form = Form {
         Field {
             number: 4,
             kind: Kind::Message(&STATE_RECORD),
+            repeated: true,
+        },
+        Field {
+            number: 5,
+            kind: Kind::String,
             repeated: true,
         },
     ],

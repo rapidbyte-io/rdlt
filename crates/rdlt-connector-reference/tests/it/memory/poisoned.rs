@@ -8,9 +8,9 @@ use arrow_array::types::Int64Type;
 use arrow_array::{ArrayRef, BinaryArray, Int8Array, Int64Array, RecordBatch};
 use rdlt_connector::{
     ChangeColumns, ChangeOp, CommitKey, CommitMeta, ConnectContext, Deletion, Destination,
-    DestinationConnector, DroppedTable, Field, LogicalType, MergeKey, OpenContext, PipelineId,
-    PublishedReader, ReadBack, SchemaVersion, SegmentId, TableChange, TablePath, TableRef,
-    TableSchema, readable_destination_factory,
+    DestinationConnector, Field, LogicalType, MergeKey, OpenContext, PipelineId, PublishedReader,
+    ReadBack, SchemaVersion, SegmentId, TableChange, TablePath, TableRef, TableSchema,
+    readable_destination_factory,
 };
 use rdlt_connector_reference::{MemoryDestination, SqliteDestination};
 use serde_json::json;
@@ -94,10 +94,7 @@ async fn commit(destination: &dyn Destination, batch: Option<RecordBatch>, drop:
             .expect("the write buffers");
         writer.flush().await.expect("the flush stages");
     }
-    let dropped = DroppedTable {
-        path: table().path,
-        name: "changes".into(),
-    };
+    let dropped = "changes".into();
     let meta = CommitMeta {
         key: CommitKey {
             epoch: opened.epoch,

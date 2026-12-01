@@ -141,11 +141,15 @@ async fn other(verb: Verb, host: HostArgs, mode: Mode, ui: &Ui) -> Result<Exit, 
         } => inspect::schema(document, connector.as_deref(), role, &host).await,
         Verb::Connectors => inspect::connectors(&host, mode, ui).await,
         Verb::State {
+            action: StateAction::Reset { document, all, .. },
+        } if all => state::reset_all(&document, &host, mode, ui).await,
+        Verb::State {
             action:
                 StateAction::Reset {
                     document,
                     streams,
                     tables,
+                    ..
                 },
         } => state::reset(&document, &streams, tables, &host, mode, ui).await,
         Verb::Completions { shell } => {

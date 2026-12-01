@@ -112,7 +112,7 @@ impl DestinationConnector for FilesDestination {
             self.lock_wait,
         );
         let held = Arc::clone(&self.rdlt);
-        let (rdlt, dir, manifest) = blocking(move || {
+        let (rdlt, dir, manifest, owned) = blocking(move || {
             let rdlt = held_or_opened(&root, &held)?;
             tables::empty_trash(&rdlt)?;
             let name = manifest::pipeline_dir(&pipeline);
@@ -121,7 +121,9 @@ impl DestinationConnector for FilesDestination {
                 .map_err(io::failed("creating", &rdlt.at(PIPELINES).join(&name)))?;
             manifest::sweep(&dir)?;
             let manifest = next_epoch(&dir, &rdlt, &pipeline, wait)?;
-            Ok((rdlt, dir, manifest))
+            // Listed once the open released the tables the pipeline dropped.
+            let owned = tables::owned_by(&rdlt, &pipeline)?;
+            Ok((rdlt, dir, manifest, owned))
         })
         .await?;
         let location = Location {
@@ -137,6 +139,7 @@ impl DestinationConnector for FilesDestination {
             epoch: manifest.epoch,
             landed: manifest.fence().landed,
             session: FilesSession::new(location),
+            owned: owned.into_iter().map(Arc::from).collect(),
         })
     }
 }

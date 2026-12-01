@@ -119,8 +119,7 @@ pub use change::{
     validate_change_batch,
 };
 pub use commit::{
-    ChildTable, CommitKey, CommitMeta, DroppedTable, Receipt, SegmentRange, SegmentSet,
-    UnorderedRanges,
+    ChildTable, CommitKey, CommitMeta, Receipt, SegmentRange, SegmentSet, UnorderedRanges,
 };
 pub use config::parse as parse_config;
 pub use cursor::Cursor;

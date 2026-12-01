@@ -1131,6 +1131,9 @@ pub struct OpenResponse {
     /// Every committed state record of the pipeline, with distinct keys.
     #[prost(message, repeated, tag = "4")]
     pub state: ::prost::alloc::vec::Vec<StateRecord>,
+    /// The identifiers of the tables whose owner record names the pipeline, each once.
+    #[prost(string, repeated, tag = "5")]
+    pub owned: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// The key rows of a merged table are matched by.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1441,23 +1444,13 @@ pub struct CommitMeta {
     /// The child tables it replaces rows of.
     #[prost(message, repeated, tag = "6")]
     pub child_tables: ::prost::alloc::vec::Vec<ChildTable>,
-    /// The tables it drops.
-    #[prost(message, repeated, tag = "7")]
-    pub drop_tables: ::prost::alloc::vec::Vec<DroppedTable>,
+    /// The identifiers of the tables it drops.
+    #[prost(string, repeated, tag = "7")]
+    pub drop_tables: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
     /// The segments of the attempt abandoned since its last commit, whose staged rows it removes;
     /// ascending, disjoint, not adjacent, and none among `segments`.
     #[prost(message, repeated, tag = "8")]
     pub abandoned: ::prost::alloc::vec::Vec<SegmentRange>,
-}
-/// A table a commit drops.
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct DroppedTable {
-    /// Its path, as the pipeline's state names it.
-    #[prost(message, optional, tag = "1")]
-    pub path: ::core::option::Option<TablePath>,
-    /// Its identifier in the destination.
-    #[prost(string, tag = "2")]
-    pub name: ::prost::alloc::string::String,
 }
 /// Commits in a session.
 #[derive(Clone, PartialEq, ::prost::Message)]

@@ -50,6 +50,7 @@ proptest! {
                 bytes: u64::MAX,
             }),
             state: records.iter().map(v1::StateRecord::from).collect(),
+            owned: Vec::new(),
         };
         let scanned = counted(rdlt_wire::scan::response("Open"), &answer.encode_to_vec());
         let measured: u64 = records.iter().map(record_bytes).sum::<u64>() + answer_bytes(&[]);

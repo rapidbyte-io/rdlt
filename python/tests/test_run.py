@@ -194,6 +194,35 @@ def test_a_reset_of_tables_drops_them_and_takes_an_identity(
     assert table == (0,)
 
 
+def test_a_reset_of_the_whole_pipeline_drops_its_tables_and_state_no_run_reads(
+    tmp_path: Path, connectors: Path
+) -> None:
+    built = rdlt.Pipeline.from_document(generated("whole", 10, tmp_path / "out.db")).build(
+        host(tmp_path, connectors)
+    )
+    built.run()
+    # State a run reads is reset stream by stream.
+    with pytest.raises(rdlt.ConfigError) as refused:
+        built.reset_all()
+    assert refused.value.code == "reset_readable"
+    # State of another format, which no run reads.
+    with sqlite3.connect(tmp_path / "out.db") as database:
+        database.execute(
+            "UPDATE _rdlt_state SET value = CAST('{\"v\":6}' AS BLOB) WHERE pipeline = 'whole'"
+        )
+    reset = built.reset_all()
+    assert reset["dropped"] == ["rows"]
+    assert reset["deleted"]
+    with sqlite3.connect(tmp_path / "out.db") as database:
+        table = database.execute(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'rows'"
+        ).fetchone()
+    assert table == (0,)
+    built.run()
+    with sqlite3.connect(tmp_path / "out.db") as database:
+        assert database.execute('SELECT count(*) FROM "rows"').fetchone() == (10,)
+
+
 def test_a_run_and_its_events_await_in_asyncio(tmp_path: Path, connectors: Path) -> None:
     pipeline = rdlt.Pipeline.from_document(generated("async", 500, tmp_path / "out.db"))
     built = pipeline.build(host(tmp_path, connectors))

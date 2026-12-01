@@ -431,10 +431,7 @@ async fn a_table_created_again_after_its_drop_keeps_its_catalog() {
         .await
         .unwrap();
     let mut dropping = meta(&opened, 2, &[]);
-    dropping.drop_tables = vec![rdlt_connector::DroppedTable {
-        path: rows.path.clone(),
-        name: rows.name.clone(),
-    }];
+    dropping.drop_tables = vec![rows.name.clone()];
     opened.session.commit(&dropping).await.unwrap();
     // The same session creates the table again and publishes a row.
     let (schema, batch) = ids(&[2]);
@@ -452,10 +449,7 @@ async fn a_table_created_again_after_its_drop_keeps_its_catalog() {
     // Dropped again, its catalog goes again; created again and not yet written, its catalog
     // stays through another table's commit.
     let mut dropping = meta(&opened, 4, &[]);
-    dropping.drop_tables = vec![rdlt_connector::DroppedTable {
-        path: rows.path.clone(),
-        name: rows.name.clone(),
-    }];
+    dropping.drop_tables = vec![rows.name.clone()];
     opened.session.commit(&dropping).await.unwrap();
     assert!(!catalog.exists(), "the catalog of a dropped table stays");
     let create = TableChange::Create {

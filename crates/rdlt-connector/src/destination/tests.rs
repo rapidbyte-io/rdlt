@@ -87,6 +87,7 @@ impl DestinationConnector for Recorder {
             epoch: Epoch(3),
             landed: None,
             state,
+            owned: Vec::new(),
         })
     }
 }
@@ -174,7 +175,7 @@ async fn open_discards_staging_before_the_engine_sees_the_session() {
     let opened = destination.open(&context()).await.unwrap();
     assert_eq!(
         format!("{opened:?}"),
-        "OpenedSession { epoch: Epoch(3), landed: None, state: 1, .. }"
+        "OpenedSession { epoch: Epoch(3), landed: None, state: 1, owned: 0, .. }"
     );
     assert_eq!(opened.epoch, Epoch(3));
     assert_eq!(opened.state.len(), 1);

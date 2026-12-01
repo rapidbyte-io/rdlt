@@ -81,7 +81,7 @@ fn a_cause_the_message_holds_is_not_repeated() {
 }
 
 #[test]
-fn state_rdlt_reads_is_reset_and_only_state_it_cannot_read_is_deleted_by_hand() {
+fn state_rdlt_reads_is_reset_by_stream_and_only_state_it_cannot_read_by_pipeline() {
     // A table's recorded type, which a reset clears, and state of another format, which no build
     // reads.
     for message in [
@@ -89,7 +89,8 @@ fn state_rdlt_reads_is_reset_and_only_state_it_cannot_read_is_deleted_by_hand() 
          struct fields out of name order or a list's item not named item; reset the stream's \
          tables to create it again",
         "reading pipeline state: state value for `{\"epoch\"}` is format 6; this build reads \
-         format 7",
+         format 7; a reset of the whole pipeline, which drops its tables, clears state no run \
+         reads",
     ] {
         let mut invalid = report(
             Origin::Engine,
@@ -103,11 +104,14 @@ fn state_rdlt_reads_is_reset_and_only_state_it_cannot_read_is_deleted_by_hand() 
             given.starts_with("`rdlt state reset <document> <stream> --tables` clears"),
             "{given}"
         );
-        let by_hand = given.find("delete").expect("deletion by hand is named");
+        let whole = given
+            .find("--all --tables")
+            .expect("the pipeline's reset is named");
         let unreadable = given
             .find("where rdlt cannot read the state at all")
             .expect("only for state rdlt cannot read");
-        assert!(unreadable < by_hand, "{given}");
+        assert!(unreadable < whole, "{given}");
+        assert!(!given.contains("own tools"), "{given}");
         // The hint wraps at the width standard error reports, whatever the test runs with.
         let text = rendered(invalid).replace("\n  ", " ");
         assert!(text.contains(message) && text.contains(given), "{text}");

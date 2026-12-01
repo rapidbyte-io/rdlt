@@ -60,7 +60,7 @@ def test_the_warehouse_passes_every_destination_clause_its_kill_clause_killed(
             *("D-CHECK", "D-EPOCH", "D-STAGING", "D-COMMIT", "D-LANDED", "D-RETRY", "D-STATE"),
             *("D-DISCARD", "D-REPLACE", "D-SCHEMA", "D-MERGE", "D-DELETE", "D-PARTIAL"),
             *("D-TRUNCATE", "D-HIST", "D-CHILDREN", "D-ENCODING", "D-TABLES", "D-NAMES"),
-            *("D-WRITERS", "D-OWNED", "D-DROP", "D-FENCE", "K-DESTINATION"),
+            *("D-WRITERS", "D-OWNED", "D-DROP", "D-CLEAR", "D-FENCE", "K-DESTINATION"),
         ],
         # A destination grants credit and spends none.
         "inapplicable": ["P-CREDIT"],

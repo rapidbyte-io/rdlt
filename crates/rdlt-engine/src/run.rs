@@ -32,7 +32,7 @@ use crate::report::{AttemptEnd, AttemptLog, Report, RunStatus, Tally};
 use crate::scope::contained;
 use crate::status::{Ended, Live, Status};
 
-pub use reset::{ResetReport, ResetScope};
+pub use reset::{ResetAllReport, ResetReport, ResetScope};
 
 /// Moves data from sources to destinations, exactly once.
 ///
@@ -75,6 +75,33 @@ impl Engine {
     where
         Fut: Future<Output = Result<T, Error>>,
     {
+        let guarding = |waits: &Waits| work(waits.source(source), waits.destination(destination));
+        self.guarding(what, guarding).await
+    }
+
+    /// Runs `work` on `destination` alone, as [`guarded`](Self::guarded) runs it on both.
+    async fn guarded_destination<T, Fut>(
+        &self,
+        what: &str,
+        destination: Arc<dyn Destination>,
+        work: impl FnOnce(Arc<dyn Destination>) -> Fut,
+    ) -> Result<T, Error>
+    where
+        Fut: Future<Output = Result<T, Error>>,
+    {
+        let guarding = |waits: &Waits| work(waits.destination(destination));
+        self.guarding(what, guarding).await
+    }
+
+    /// Runs what `work` makes of the operation's waits, as [`guarded`](Self::guarded) says.
+    async fn guarding<T, Fut>(
+        &self,
+        what: &str,
+        work: impl FnOnce(&Waits) -> Fut,
+    ) -> Result<T, Error>
+    where
+        Fut: Future<Output = Result<T, Error>>,
+    {
         // Such an operation holds nothing but what decoding the connectors' answers takes.
         let budget = MemoryBudget::new(
             self.config.memory().get(),
@@ -83,7 +110,7 @@ impl Engine {
         );
         let waits =
             Waits::new(Arc::clone(&self.env), self.config.connector_wait()).charging(&budget);
-        let working = work(waits.source(source), waits.destination(destination));
+        let working = work(&waits);
         contained(working)
             .await
             .unwrap_or_else(|panic| Err(Error::internal(format!("the {what} panicked: {panic}"))))

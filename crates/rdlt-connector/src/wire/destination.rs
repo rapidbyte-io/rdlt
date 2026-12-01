@@ -3,13 +3,12 @@
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use super::types::{instant, system_time};
 use super::{Invalid, required, v1};
-use crate::commit::{
-    ChildTable, CommitKey, CommitMeta, DroppedTable, Receipt, SegmentRange, SegmentSet,
-};
+use crate::commit::{ChildTable, CommitKey, CommitMeta, Receipt, SegmentRange, SegmentSet};
 use crate::destination::{
     ChangeColumns, Deletion, HistoryColumns, MergeKey, RootKey, TableChange, TableRef, WriteStats,
 };
@@ -70,6 +69,24 @@ fn identifier(what: &'static str, name: String) -> Result<Arc<str>, Invalid> {
     crate::id::validate(what, &name, usize::from(u16::MAX), crate::id::printable)
         .map_err(|error| Invalid::rejected(what, error))?;
     Ok(Arc::from(name))
+}
+
+/// The identifiers of the tables an open answers its pipeline owns, as the wire carries them.
+///
+/// # Errors
+///
+/// An identifier a destination table cannot have, or one named twice.
+pub fn owned(names: Vec<String>) -> Result<Vec<Arc<str>>, Invalid> {
+    let mut seen = BTreeSet::new();
+    let mut owned = Vec::with_capacity(names.len());
+    for name in names {
+        let name = identifier("owned table identifier", name)?;
+        if !seen.insert(Arc::clone(&name)) {
+            return Err(Invalid::Duplicate("owned table"));
+        }
+        owned.push(name);
+    }
+    Ok(owned)
 }
 
 impl TryFrom<v1::MergeKey> for MergeKey {
@@ -266,13 +283,7 @@ impl TryFrom<v1::CommitMeta> for CommitMeta {
         let drop_tables = meta
             .drop_tables
             .into_iter()
-            .map(|dropped| {
-                let path = TablePath::try_from(required("dropped table's path", dropped.path)?)?;
-                Ok(DroppedTable {
-                    path,
-                    name: identifier("dropped table identifier", dropped.name)?,
-                })
-            })
+            .map(|dropped| identifier("dropped table identifier", dropped))
             .collect::<Result<_, Invalid>>()?;
         Ok(Self {
             key: CommitKey::from(required("commit's key", meta.key)?),
@@ -315,14 +326,7 @@ pub(super) fn unchanged(meta: &CommitMeta) -> v1::CommitMeta {
                 merge: Some(v1::MergeKey::from(&child.merge)),
             })
             .collect(),
-        drop_tables: meta
-            .drop_tables
-            .iter()
-            .map(|dropped| v1::DroppedTable {
-                path: Some(v1::TablePath::from(&dropped.path)),
-                name: dropped.name.to_string(),
-            })
-            .collect(),
+        drop_tables: meta.drop_tables.iter().map(ToString::to_string).collect(),
     }
 }
 

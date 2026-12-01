@@ -554,7 +554,7 @@ class Ordered:
     def open(self, context: OpenContext) -> Opened:
         """A session at the first epoch: a run of one attempt opens once."""
         del context
-        return Opened(_OrderedSession(), 1, None, [])
+        return Opened(_OrderedSession(), 1, None, [], [])
 
 
 @source(id="io.example.failing", config=Config, version="1.0.0")

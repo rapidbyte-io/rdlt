@@ -54,6 +54,7 @@ impl Destination for Slow {
                 epoch: Epoch(1),
                 landed: None,
                 state: Vec::new(),
+                owned: Vec::new(),
             })
         })
     }

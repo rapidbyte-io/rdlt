@@ -7,15 +7,15 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use rdlt_connector::{
-    ChildTable, ConnectorErrorKind, DroppedTable, Field, LogicalType, MergeKey, RootKey,
-    TableChange, TablePath, TableRef, TableSchema,
+    ChildTable, ConnectorErrorKind, Field, LogicalType, MergeKey, RootKey, StateChange,
+    TableChange, TableRef, TableSchema,
 };
 use rdlt_connector_reference::files;
 use serde_json::json;
 
 use crate::fixtures::{
     connect, connect_with, dirs_under, files_under, ids, keyed, latest_manifest, merge_table, meta,
-    open, pipeline_dir, plant_manifest, stage, table,
+    open, open_as, pipeline_dir, plant_manifest, stage, table,
 };
 
 /// A directory outside the root holding files a co-tenant must not lose.
@@ -161,10 +161,7 @@ async fn a_dropped_name_that_is_no_identifier_is_refused() {
     // Each commit is refused, so each is the session's first.
     for name in bad_names() {
         let mut dropping = meta(&opened, 1, &[]);
-        dropping.drop_tables = vec![DroppedTable {
-            path: TablePath::new(["t"]).unwrap(),
-            name: name.as_str().into(),
-        }];
+        dropping.drop_tables = vec![name.as_str().into()];
         let error = opened
             .session
             .commit(&dropping)
@@ -341,6 +338,40 @@ async fn stale_temporaries_are_swept_at_open_and_fresh_ones_left() {
         fresh.exists(),
         "a temporary another session is writing went"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_damaged_owner_file_of_one_pipeline_leaves_another_s_open_and_reset_working() {
+    let root = crate::fixtures::tempdir().unwrap();
+    let destination = connect(root.path(), "jsonl").await;
+    for (pipeline, name) in [("theirs", "theirs_rows"), ("ours", "our_rows")] {
+        let mut opened = open_as(destination.as_ref(), pipeline).await;
+        let (schema, batch) = ids(&[1]);
+        stage(&mut opened, &table(name), &schema, batch, 1).await;
+        let committed = opened.session.commit(&meta(&opened, 1, &[1])).await;
+        committed.expect("the commit lands");
+    }
+    // The other pipeline's owner file reads as neither an owner nor none.
+    let owner = root
+        .path()
+        .join("_rdlt")
+        .join("tables")
+        .join("theirs_rows")
+        .join("owner");
+    std::fs::remove_file(&owner).unwrap();
+    std::fs::create_dir(&owner).unwrap();
+    let mut opened = open_as(destination.as_ref(), "ours").await;
+    assert_eq!(opened.owned, ["our_rows".into()]);
+    // A reset of the whole pipeline drops its table and deletes its state.
+    let mut clearing = meta(&opened, 1, &[]);
+    clearing.drop_tables.clone_from(&opened.owned);
+    clearing.state_delta = (opened.state.iter())
+        .map(|record| StateChange::Delete(record.key.clone()))
+        .collect();
+    let cleared = opened.session.commit(&clearing).await;
+    cleared.expect("the reset commits");
+    let reopened = open_as(destination.as_ref(), "ours").await;
+    assert!(reopened.owned.is_empty() && reopened.state.is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]

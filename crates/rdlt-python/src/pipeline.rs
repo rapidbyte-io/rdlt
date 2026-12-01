@@ -132,6 +132,20 @@ impl NativePipeline {
         Ok(shown.to_string())
     }
 
+    /// Resets the whole pipeline whose state no run reads in one commit: deletes every record of
+    /// it and drops every table the destination names as its own; what was reset, as JSON.
+    pub(crate) fn reset_all(&self, py: Python<'_>) -> Result<String, PyErr> {
+        let pipeline = Arc::clone(&self.pipeline);
+        let reset = runtime::wait(py, async move { pipeline.reset_all().await })?;
+        let report = reset.map_err(|error| errors::raised(py, &error))?;
+        let shown = serde_json::json!({
+            "dropped": report.dropped.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            "deleted": report.deleted,
+            "epoch": report.epoch.0,
+        });
+        Ok(shown.to_string())
+    }
+
     /// Starts a run; it is cancelled once every handle to it is dropped.
     pub(crate) fn start(&self, py: Python<'_>) -> Result<NativeRun, PyErr> {
         runtime::get(py)?;

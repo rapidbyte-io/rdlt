@@ -212,6 +212,7 @@ struct OpenedJson {
     epoch: Epoch,
     landed: Option<Receipt>,
     state: Vec<Kept>,
+    owned: Vec<Arc<str>>,
 }
 
 /// A connected Python destination, and what its instance says it can store.
@@ -273,6 +274,7 @@ impl DestinationConnector for PythonDestination {
             epoch: opened.epoch,
             landed: opened.landed,
             state: opened.state.into_iter().map(Kept::record).collect(),
+            owned: opened.owned,
         })
     }
 }

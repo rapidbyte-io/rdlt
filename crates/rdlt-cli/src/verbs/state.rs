@@ -1,4 +1,4 @@
-//! `rdlt state reset`.
+//! `rdlt state reset`, of streams or of a whole pipeline.
 
 use std::path::Path;
 
@@ -46,6 +46,38 @@ pub(crate) async fn reset(
         let dropped: Vec<String> = reset.dropped.iter().map(ToString::to_string).collect();
         ui::reset(&streams, &dropped, reset.epoch.0, ui)
     };
+    output::result(ui, mode, Some(Tone::Good), plain, rich, &json).await?;
+    Ok(Exit::Success)
+}
+
+/// Resets the whole pipeline `document` describes, whose state no run reads: deletes every record
+/// of its state and drops every table the destination names as its own.
+pub(crate) async fn reset_all(
+    document: &Path,
+    host: &HostArgs,
+    mode: Mode,
+    ui: &Ui,
+) -> Result<Exit, Failure> {
+    ui.task("Placing connectors");
+    let builder = crate::host::document(document).await?;
+    let pipeline = builder.build(&crate::host::host(host).await?).await?;
+    ui.task("Resetting");
+    let reset = pipeline.reset_all().await?;
+    let dropped: Vec<String> = reset.dropped.iter().map(ToString::to_string).collect();
+    let json = serde_json::json!({
+        "dropped": dropped,
+        "deleted": reset.deleted,
+        "epoch": reset.epoch.0,
+    });
+    let plain = || {
+        vec![format!(
+            "reset the pipeline at epoch {}: {} tables dropped, {} records deleted",
+            reset.epoch.0,
+            dropped.len(),
+            reset.deleted
+        )]
+    };
+    let rich = || ui::reset(&[], &dropped, reset.epoch.0, ui);
     output::result(ui, mode, Some(Tone::Good), plain, rich, &json).await?;
     Ok(Exit::Success)
 }

@@ -36,6 +36,7 @@ impl Destination for Taking {
                 epoch: Epoch(1),
                 landed: None,
                 state: Vec::new(),
+                owned: Vec::new(),
             })
         })
     }
@@ -117,6 +118,7 @@ impl Destination for Killed {
                 epoch: Epoch(1),
                 landed: None,
                 state: Vec::new(),
+                owned: Vec::new(),
             })
         })
     }
@@ -188,6 +190,7 @@ impl Destination for Failing {
                 epoch: Epoch(1),
                 landed: None,
                 state: Vec::new(),
+                owned: Vec::new(),
             })
         })
     }

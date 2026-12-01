@@ -27,13 +27,16 @@ class Opened:
     `epoch` is the epoch the open set, above every earlier open's of the pipeline, kept where
     a later open finds it; `landed` the receipt of the last commit that landed, as the session's
     `commit` answered it; `state` the pipeline's committed state records, each
-    `{"key": ..., "value": ...}`, its value the JSON text a commit gave it.
+    `{"key": ..., "value": ...}`, its value the JSON text a commit gave it; `owned` the names of
+    the tables whose owner record names the pipeline, each once, whether or not its state records
+    them, which a reset of the whole pipeline drops.
     """
 
     session: Session
     epoch: int
     landed: Receipt | None
     state: Sequence[Mapping[str, Json]]
+    owned: Sequence[str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,7 +110,7 @@ def destination(
     What the destination keeps, the Rust SDK's `Session` and `TableWriter` say whole:
 
     - Each open raises the pipeline's epoch above every earlier open's, durably, and answers the
-      receipt its fence row keeps and the committed state.
+      receipt its fence row keeps, the committed state and the tables the pipeline owns.
     - What a table writer stages is kept by its session's epoch, invisible until committed;
       `discard_staged()` removes what older epochs staged. What a writer stages once a newer
       session opened is never published: its flush raises `Fenced`, or keeps it apart.
@@ -121,7 +124,8 @@ def destination(
       changed, and the bytes it published.
     - A table belongs to the pipeline that created it: another's schema change or writer raises
       `InvalidConfig(..., code=TABLE_OWNED)`, and a column declared at another type than the
-      table holds raises `InvalidData(..., code=SCHEMA_CONFLICT)`.
+      table holds raises `InvalidData(..., code=SCHEMA_CONFLICT)`. A commit's `drop_tables` names
+      the tables it drops, each with its generations, staging and owner record.
 
     A session's calls reach the class one at a time, and so do its table writers' where the
     destination runs one writer, as `Capabilities.minimal()` does, so such a destination needs no
@@ -261,7 +265,8 @@ def _told(opened: Opened) -> str:
         raise TypeError(message)
     landed = None if opened.landed is None else dict(opened.landed)
     state = [dict(record) for record in opened.state]
-    return json.dumps({"epoch": opened.epoch, "landed": landed, "state": state})
+    owned = list(opened.owned)
+    return json.dumps({"epoch": opened.epoch, "landed": landed, "state": state, "owned": owned})
 
 
 def _close_after(session: object) -> None:

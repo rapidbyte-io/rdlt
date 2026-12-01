@@ -115,16 +115,21 @@ impl DestinationConnector for SimDestination {
             )));
         };
         pipeline.epoch = epoch;
+        let (landed, state) = (
+            pipeline.landed.clone(),
+            pipeline.state.values().cloned().collect(),
+        );
         Ok(Opened {
             session: SimSession {
                 world: Arc::clone(&self.world),
                 pipeline: context.pipeline.clone(),
-                epoch: pipeline.epoch,
+                epoch,
                 _held: held,
             },
-            epoch: pipeline.epoch,
-            landed: pipeline.landed.clone(),
-            state: pipeline.state.values().cloned().collect(),
+            epoch,
+            landed,
+            state,
+            owned: store.owned_by(&context.pipeline),
         })
     }
 }

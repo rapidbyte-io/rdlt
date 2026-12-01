@@ -176,8 +176,8 @@ impl Store {
             table.tombstones.clear();
         }
         for dropped in &meta.drop_tables {
-            self.tables.remove(&*dropped.name);
-            self.names.retain(|_, name| **name != *dropped.name);
+            self.tables.remove(&**dropped);
+            self.names.retain(|_, name| **name != **dropped);
         }
         Ok((rows, bytes))
     }
@@ -326,16 +326,19 @@ impl DestinationConnector for MemoryDestination {
         };
         pipeline.epoch = epoch;
         let state = pipeline.state.values().cloned().collect();
+        let landed = pipeline.landed.clone();
         let session = MemorySession {
             store: Arc::clone(&self.store),
             pipeline: context.pipeline.clone(),
             epoch,
         };
+        let owned = store.owned_by(&context.pipeline);
         Ok(Opened {
             session,
             epoch,
-            landed: pipeline.landed.clone(),
+            landed,
             state,
+            owned,
         })
     }
 }

@@ -12,7 +12,7 @@ use crate::capabilities::{
     SchemaChanges, WriteModes,
 };
 use crate::catalog::{Catalog, Checkpointing, ReadMode, StreamSpec};
-use crate::commit::{ChildTable, CommitKey, CommitMeta, DroppedTable, Receipt, SegmentSet};
+use crate::commit::{ChildTable, CommitKey, CommitMeta, Receipt, SegmentSet};
 use crate::cursor::Cursor;
 use crate::destination::{
     ChangeColumns, Deletion, HistoryColumns, MergeKey, RootKey, TableChange, TableRef, WriteStats,
@@ -317,7 +317,7 @@ fn commit_meta() -> impl Strategy<Value = CommitMeta> {
             0..2,
         ),
         proptest::collection::vec((name(), merge_key()), 0..2),
-        proptest::collection::vec((proptest::collection::vec(name(), 1..3), name()), 0..2),
+        proptest::collection::vec(name(), 0..2),
     )
         .prop_map(
             |(key, after, segments, abandoned, state_delta, finish, children, dropped)| {
@@ -340,13 +340,7 @@ fn commit_meta() -> impl Strategy<Value = CommitMeta> {
                             merge,
                         })
                         .collect(),
-                    drop_tables: dropped
-                        .into_iter()
-                        .map(|(path, name)| DroppedTable {
-                            path: TablePath::new(path).unwrap(),
-                            name: Arc::from(name),
-                        })
-                        .collect(),
+                    drop_tables: dropped.into_iter().map(Arc::from).collect(),
                 }
             },
         )

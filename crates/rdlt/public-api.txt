@@ -41,6 +41,7 @@ pub use rdlt::PipelineId
 pub use rdlt::PoolCounters
 pub use rdlt::Quiet
 pub use rdlt::Report
+pub use rdlt::ResetAllReport
 pub use rdlt::ResetReport
 pub use rdlt::ResetScope
 pub use rdlt::Role
@@ -998,6 +999,7 @@ pub fn rdlt::Pipeline::from_document(rdlt::Document) -> rdlt::PipelineBuilder
 pub async fn rdlt::Pipeline::from_path(impl core::convert::AsRef<std::path::Path>) -> core::result::Result<rdlt::PipelineBuilder, rdlt::Error>
 pub fn rdlt::Pipeline::from_text(&str, &str) -> core::result::Result<rdlt::PipelineBuilder, rdlt::Error>
 pub async fn rdlt::Pipeline::reset(&self, impl core::iter::traits::collect::IntoIterator<Item = impl core::convert::Into<rdlt::StreamSelector>>, rdlt_engine::run::reset::ResetScope) -> core::result::Result<rdlt_engine::run::reset::ResetReport, rdlt::Error>
+pub async fn rdlt::Pipeline::reset_all(&self) -> core::result::Result<rdlt_engine::run::reset::ResetAllReport, rdlt::Error>
 pub fn rdlt::Pipeline::source(&self) -> &rdlt::PlacedConnector
 pub fn rdlt::Pipeline::start(&self) -> rdlt::Run
 pub fn rdlt::Pipeline::with_event_buffer(self, core::num::nonzero::NonZeroUsize) -> Self

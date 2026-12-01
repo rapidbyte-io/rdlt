@@ -102,8 +102,8 @@ pub const DEADLINE_EXCEEDED: Code = Code(rdlt_connector::DEADLINE_EXCEEDED);
 /// destination cannot.
 pub const DELETE_MODE_UNSUPPORTED: Code = Code("delete_mode_unsupported");
 
-/// The code of the error for a reset of a stream's tables at a destination that cannot drop
-/// tables.
+/// The code of the error for a reset of a stream's tables, or of a whole pipeline, at a
+/// destination that cannot drop tables.
 pub const DROP_UNSUPPORTED: Code = Code("drop_unsupported");
 
 /// The code of the error for a full read of a stream whose source cannot read again what it
@@ -252,6 +252,10 @@ pub const RECEIPT_OVERFLOW: Code = Code("receipt_overflow");
 /// The code of the error for a commit the destination answered, or a later open found landed, with
 /// a receipt counting other rows than its segments hold: the commit may have landed without them.
 pub const RECEIPT_ROWS_MISMATCH: Code = Code("receipt_rows_mismatch");
+
+/// The code of the error for a reset of a whole pipeline whose state a run reads: its streams are
+/// reset by name instead.
+pub const RESET_READABLE: Code = Code("reset_readable");
 
 /// The code of the error for a reset of a stream whose source cannot read it again from its
 /// beginning.

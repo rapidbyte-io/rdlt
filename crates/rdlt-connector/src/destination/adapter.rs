@@ -38,6 +38,7 @@ impl<C: DestinationConnector> Destination for DestinationAdapter<C> {
                 epoch,
                 landed,
                 state,
+                owned,
             } = self.connector.open(context).await?;
             // Unpublished staging from any earlier load must never reach a later commit.
             if let Err(error) = session.discard_staged().await {
@@ -48,6 +49,7 @@ impl<C: DestinationConnector> Destination for DestinationAdapter<C> {
                 epoch,
                 landed,
                 state,
+                owned,
             })
         })
     }

@@ -285,6 +285,7 @@ impl DestinationConnector for Landing {
             epoch,
             landed: None,
             state,
+            owned: Vec::new(),
         })
     }
 }

@@ -232,7 +232,9 @@ class Memory:
             fence = self.store.pipelines.setdefault(pipeline, _Pipeline())
             fence.epoch += 1
             session = _Session(self.store, pipeline, fence.epoch)
-            return Opened(session, fence.epoch, fence.landed, list(fence.state.values()))
+            tables = self.store.tables.items()
+            owned = [name for name, table in tables if table.owner == pipeline]
+            return Opened(session, fence.epoch, fence.landed, list(fence.state.values()), owned)
 
     def published(self, table: Mapping[str, Json]) -> Iterator[pa.RecordBatch]:
         """Every batch `table` published."""

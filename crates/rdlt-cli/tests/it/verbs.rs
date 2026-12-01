@@ -410,3 +410,65 @@ async fn state_reset_resets_what_a_run_committed() {
     let reset: serde_json::Value = serde_json::from_slice(&reset.stdout).unwrap();
     assert_eq!(reset["streams"], serde_json::json!(["users"]));
 }
+
+#[tokio::test]
+async fn state_reset_all_asks_for_its_drop_in_words_and_resets_only_state_no_run_reads() {
+    let scratch = reference_connectors();
+    let document = memory_document(&scratch, "whole", "[{ id: 1 }, { id: 2 }]");
+    let document = document.to_str().unwrap();
+    assert_eq!(
+        scratch.rdlt(&["run", document]).await.status.code(),
+        Some(0)
+    );
+    // The drop is asked for in words, and with no stream beside it.
+    for refused in [
+        vec!["state", "reset", document, "--all"],
+        vec!["state", "reset", document, "users", "--all", "--tables"],
+    ] {
+        let code = scratch.rdlt(&refused).await.status.code();
+        assert_ne!(code, Some(0), "{refused:?}");
+    }
+    // State a run reads is reset stream by stream, and the refusal says how.
+    let args = [
+        "state", "reset", document, "--all", "--tables", "--output", "json",
+    ];
+    let refused = scratch.rdlt(&args).await;
+    assert_ne!(refused.status.code(), Some(0));
+    let said: serde_json::Value = serde_json::from_slice(&refused.stdout).unwrap();
+    assert_eq!(said["error"]["code"], "reset_readable", "{said}");
+    let message = said["error"]["message"].as_str().expect("text");
+    assert!(message.contains("<streams> --tables"), "{said}");
+    assert_eq!(
+        scratch.rdlt(&["run", document]).await.status.code(),
+        Some(0)
+    );
+    // State of another format, which no run reads, is reset with every table of the pipeline.
+    let database = rusqlite::Connection::open(scratch.path().join("whole.db")).unwrap();
+    let planted = database
+        .execute(
+            "UPDATE _rdlt_state SET value = CAST('{\"v\":6}' AS BLOB) WHERE pipeline = 'whole'",
+            [],
+        )
+        .unwrap();
+    assert!(planted > 0);
+    drop(database);
+    let reset = scratch.rdlt(&args).await;
+    assert_eq!(
+        reset.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&reset.stderr)
+    );
+    let reset: serde_json::Value = serde_json::from_slice(&reset.stdout).unwrap();
+    assert_eq!(reset["dropped"], serde_json::json!(["users"]), "{reset}");
+    assert!(
+        reset["deleted"].as_u64().is_some_and(|deleted| deleted > 0),
+        "{reset}"
+    );
+    assert!(reset["epoch"].is_u64(), "{reset}");
+    // The next run loads the stream again from its beginning.
+    assert_eq!(
+        scratch.rdlt(&["run", document]).await.status.code(),
+        Some(0)
+    );
+}

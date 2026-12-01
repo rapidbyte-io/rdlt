@@ -7,8 +7,8 @@ use arrow_array::types::Int64Type;
 use arrow_array::{ArrayRef, BinaryArray, Int64Array, RecordBatch};
 use rdlt_connector::{
     ChildTable, CommitKey, CommitMeta, ConnectContext, ConnectorError, ConnectorErrorKind,
-    Destination, DroppedTable, GenerationId, MergeKey, OpenedSession, RootKey, SchemaVersion,
-    SegmentId, TableChange, TablePath, TableRef, TableSchema, destination_factory,
+    Destination, GenerationId, MergeKey, OpenedSession, RootKey, SchemaVersion, SegmentId,
+    TableChange, TablePath, TableRef, TableSchema, destination_factory,
 };
 use rdlt_connector_reference::{MemoryDestination, published};
 use serde_json::json;
@@ -193,10 +193,7 @@ async fn replaced_beside_a_namesake(store_name: &str, dropping: bool) -> Vec<i64
         .expect("the namesake commits");
     if dropping {
         let mut drop = meta(&b, 2, &[]);
-        drop.drop_tables = vec![DroppedTable {
-            path: namesake.path.clone(),
-            name: "orders_abc234".into(),
-        }];
+        drop.drop_tables = vec!["orders_abc234".into()];
         b.session.commit(&drop).await.expect("the drop lands");
     }
     let mut finish = meta(&a, 3, &[]);
@@ -237,10 +234,7 @@ async fn a_writer_of_a_table_dropped_since_stages_nothing() {
         .await
         .expect("a table writer opens");
     let mut drop = meta(&session, 1, &[]);
-    drop.drop_tables = vec![DroppedTable {
-        path: orders.path.clone(),
-        name: "orders".into(),
-    }];
+    drop.drop_tables = vec!["orders".into()];
     session.session.commit(&drop).await.expect("the drop lands");
     writer
         .write(SegmentId(1), rows(&[1]))
@@ -265,10 +259,7 @@ async fn a_generation_finished_for_a_table_dropped_since_creates_nothing() {
         .await
         .expect("the load commits");
     let mut drop = meta(&session, 2, &[]);
-    drop.drop_tables = vec![DroppedTable {
-        path: orders.path.clone(),
-        name: "orders".into(),
-    }];
+    drop.drop_tables = vec!["orders".into()];
     session.session.commit(&drop).await.expect("the drop lands");
     let mut finish = meta(&session, 3, &[]);
     finish.finish_generations = vec![(orders.path.clone(), GenerationId(1))];

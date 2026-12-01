@@ -84,14 +84,14 @@ impl Written {
 
 impl SqliteSession {
     /// Creates the catalog where it is missing, increments `pipeline`'s epoch and reads its last
-    /// commit that landed and its state.
+    /// commit that landed, its state and the tables it owns.
     pub(super) async fn open(
         database: Database,
         planner: Arc<SqlPlanner<Sqlite>>,
         pipeline: PipelineId,
     ) -> Result<Opened<Self>> {
         let (plan, name) = (Arc::clone(&planner), pipeline.clone());
-        let (fence, state) = database
+        let (fence, state, owned) = database
             .transaction(move |transaction| {
                 catalog(transaction, &plan)?;
                 run_all(transaction, &plan.bootstrap())?;
@@ -107,7 +107,16 @@ impl SqliteSession {
                         _ => Err(ConnectorError::internal("a state record is not bytes")),
                     })
                     .collect::<Result<Vec<_>>>()?;
-                Ok((fence, state))
+                let owned = query(transaction, &plan.owned_by(&name))?
+                    .iter()
+                    .map(|row| match &row[..] {
+                        [name] => text(name).map(Arc::from),
+                        _ => Err(ConnectorError::internal(
+                            "an owned table's row is not its name",
+                        )),
+                    })
+                    .collect::<Result<Vec<Arc<str>>>>()?;
+                Ok((fence, state, owned))
             })
             .await?;
         Ok(Opened {
@@ -121,6 +130,7 @@ impl SqliteSession {
             epoch: fence.epoch,
             landed: fence.landed,
             state,
+            owned,
         })
     }
 }

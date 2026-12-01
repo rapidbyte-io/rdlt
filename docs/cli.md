@@ -403,7 +403,7 @@ Resets what a pipeline committed; it opens a session, which fences a run of the 
 Usage: state [OPTIONS] <COMMAND>
 
 Commands:
-  reset  Resets streams: their positions, or with --tables their tables too
+  reset  Resets streams: their positions, or with --tables their tables too; or with --all a whole pipeline whose state no run reads
   help   Print this message or the help of the given subcommand(s)
 
 Options:
@@ -469,20 +469,23 @@ Options:
 ## `rdlt state reset`
 
 ```text
-Resets streams: their positions, or with --tables their tables too
+Resets streams: their positions, or with --tables their tables too; or with --all a whole pipeline whose state no run reads
 
-Usage: reset [OPTIONS] <DOCUMENT> <STREAMS>...
+Usage: reset [OPTIONS] <DOCUMENT> [STREAMS]...
 
 Arguments:
   <DOCUMENT>
           The pipeline's document
 
-  <STREAMS>...
+  [STREAMS]...
           The streams reset
 
 Options:
       --tables
           Drops the streams' tables too
+
+      --all
+          Resets the whole pipeline whose state no run reads: deletes every record of it and drops every table the destination names as the pipeline's; it needs --tables, and state a run reads is refused once the pipeline's older sessions are fenced, so a run in progress ends
 
       --host <PATH>
           The operator's host file; by default `$XDG_CONFIG_HOME/rdlt/host.yaml`, where it exists

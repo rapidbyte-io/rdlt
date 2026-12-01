@@ -88,8 +88,8 @@ class CommitMeta(TypedDict):
     its state changes, each `{"put": {"key": k, "value": v}}`, the value its JSON text, or
     `{"delete": k}`; `finish_generations` the replace generations it swaps in, each a table's path
     and its generation; `child_tables` the child tables of merge tables, each `{"table": name,
-    "merge": key}`, which follow the root rows it publishes; `drop_tables` the tables it drops,
-    each `{"path": path, "name": name}`. Its segment sets are no JSON: their `ranges` are.
+    "merge": key}`, which follow the root rows it publishes; `drop_tables` the names of the tables
+    it drops. Its segment sets are no JSON: their `ranges` are.
     """
 
     key: CommitKey
@@ -99,7 +99,7 @@ class CommitMeta(TypedDict):
     state_delta: list[dict[str, Json]]
     finish_generations: list[list[Json]]
     child_tables: list[dict[str, Json]]
-    drop_tables: list[dict[str, Json]]
+    drop_tables: list[str]
 
 
 class Receipt(TypedDict):

@@ -28,8 +28,8 @@ clauses are ADR 0022's.
   - A destination whose published data nothing can read is certified with the `Unprobed` probe:
     the clauses that read what it published are unobserved (ADR 0050), and those that need
     nothing read back run: `D-CHECK`, `D-EPOCH`, `D-COMMIT` (its receipts' counts, and what it
-    published only where a probe reads), `D-STATE`, `D-OWNED` and `D-DROP`. The binary certifies
-    destinations so.
+    published only where a probe reads), `D-STATE`, `D-OWNED`, `D-DROP` and `D-CLEAR`. The binary
+    certifies destinations so.
   - The destination clauses send the identifiers the destination's rules make of their names,
     within the rules as the engine's names are: each folded as the rules fold, a column's
     lengthened with `_` until it is no reserved word, and a table's, where it is longer than the

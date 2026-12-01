@@ -4,6 +4,7 @@ mod changes;
 mod checks;
 mod children;
 mod clauses;
+mod cleared;
 mod discard;
 mod dropped;
 mod encoding;
@@ -234,6 +235,7 @@ impl Bench<'_> {
             "D-WRITERS" => self.writers_stage_at_once().await,
             "D-OWNED" => self.tables_belong_to_their_pipeline().await,
             "D-DROP" => self.drops_release_tables().await,
+            "D-CLEAR" => self.clears_leave_nothing().await,
             _ => self.stale_sessions_are_fenced().await,
         }
     }
