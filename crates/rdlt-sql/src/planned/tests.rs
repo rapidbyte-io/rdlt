@@ -659,10 +659,19 @@ fn deepest_runs_and_deeper_is_refused(
 
 #[test]
 fn a_query_as_deep_as_the_limit_admits_runs_on_a_small_stack_and_one_deeper_is_refused() {
-    let forms: [fn(usize) -> String; 4] = [
+    let forms: [fn(usize) -> String; 5] = [
         |times| {
             format!(
                 "SELECT {}n{} AS x FROM input",
+                "(".repeat(times),
+                ")".repeat(times)
+            )
+        },
+        // A name is no level deep, yet the parser recurses once more for each of its parts after
+        // the first: `x.input.n`, which plans as `input.n`, takes it two levels past the nest.
+        |times| {
+            format!(
+                "SELECT {}x.input.n{} AS x FROM input",
                 "(".repeat(times),
                 ")".repeat(times)
             )
