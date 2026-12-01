@@ -113,8 +113,10 @@ over a network ADR 0019's.
   socket carries each write after a while below four milliseconds, drawn apart for each process
   and each way, as a socket between processes takes, so a kill, a stall or a crash of the engine
   finds messages in flight; the writes after it go on their way meanwhile, so the latency slows
-  none of them, as a socket's does not. A kill ends the process at once: each call it was answering ends with
-  its connection, a commit under way among them, which then never lands.
+  none of them until a mebibyte is on its way. A stalled process reads and writes nothing more
+  until it goes on, but for a read already under way. A kill ends the process at once: each call
+  it was answering ends with its connection, a commit under way among them, which then never
+  lands.
 - **The placement matrix** runs the engine's destination-facing scenarios in two legs.
   - In process, against every reference destination, on the paused clock.
   - Spawned, against the SQLite and files destinations, on the real clock (the `placement`

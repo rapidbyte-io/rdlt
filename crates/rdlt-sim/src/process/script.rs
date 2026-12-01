@@ -272,7 +272,7 @@ impl DestinationFactory for Saying<dyn DestinationFactory> {
 
 /// Carries what `from` reads to `to` until either ends, each read a while `latency` draws after it
 /// was read, as a socket between processes takes, those after it read meanwhile, and held while
-/// the process is stalled, as a stopped process reads and writes nothing.
+/// the process is stalled, as a stopped process reads and writes nothing more.
 async fn carry(
     mut from: impl AsyncRead + Unpin,
     mut to: impl AsyncWrite + Unpin,
@@ -283,6 +283,7 @@ async fn carry(
     let reading = async move {
         let mut buffer = vec![0; READ];
         loop {
+            control.going().await;
             let read = match from.read(&mut buffer).await {
                 Ok(0) | Err(_) => break,
                 Ok(read) => read,
@@ -427,3 +428,6 @@ async fn life(life: Life) {
     drop((stdout, stderr));
     exited.set(end.status());
 }
+
+#[cfg(test)]
+mod tests;
