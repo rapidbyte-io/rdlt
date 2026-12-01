@@ -106,8 +106,10 @@ class Receipt(TypedDict):
     """A destination's acknowledgment of a commit, as the Rust SDK's `Receipt` is.
 
     `key` is the commit's key, `committed_at` when the destination committed,
-    `{"secs_since_epoch": s, "nanos_since_epoch": n}`, and `rows` and `bytes` what it published,
-    the bytes as the destination measures them.
+    `{"secs_since_epoch": s, "nanos_since_epoch": n}`, `rows` the rows staged in the commit's
+    segments, every table's, child tables included, not the rows a merge changed nor those readers
+    can see, and `bytes` what it published, as the destination measures them. The engine refuses a
+    receipt whose rows are not those it sealed in the commit's segments.
     """
 
     key: CommitKey

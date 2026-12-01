@@ -27,6 +27,7 @@ use crate::capabilities::{
     Capabilities, IdentifierCase, IdentifierChars, IdentifierRules, SchemaChanges,
 };
 use crate::catalog::{Catalog, Checkpointing, StreamSpec};
+use crate::change::ChangeOp;
 use crate::commit::{CommitMeta, Receipt};
 use crate::cursor::Cursor;
 use crate::destination::{
@@ -719,6 +720,12 @@ struct VaultConfig {
     /// record starts its epochs again.
     epoch_with_state: bool,
     miscount: bool,
+    /// Counts in a receipt only the rows it appends: none of those it merges or stages into a
+    /// generation, as a destination that counts the rows readers see at once does.
+    count_appended: bool,
+    /// Counts in a receipt none of a change stream's deletes, as a destination that counts the
+    /// rows it wrote does.
+    count_upserts: bool,
     republish: bool,
     forget_state: bool,
     ignore_deletes: bool,
@@ -1453,7 +1460,10 @@ impl VaultSession {
                 store.staged.remove(&key).unwrap_or_default()
             };
             for staged in batches {
-                rows += staged.batch.num_rows() as u64;
+                let held = staged.generation.is_some() || staged.merge.is_some();
+                if !(self.config.count_appended && held) {
+                    rows += self.counted(&staged) as u64;
+                }
                 committed
                     .entry(staged.table.clone())
                     .or_default()
@@ -1498,6 +1508,24 @@ impl VaultSession {
             store.published.insert(table, rows);
         }
         rows
+    }
+
+    /// The rows of `staged` its commit's receipt counts: every one, but with `count_upserts` no
+    /// delete or truncate of a change stream.
+    fn counted(&self, staged: &Staged) -> usize {
+        let changes = staged.merge.as_ref().and_then(|key| key.changes.as_ref());
+        let ops = changes.and_then(|changes| staged.batch.column_by_name(&changes.op));
+        match ops {
+            Some(ops) if self.config.count_upserts => {
+                let ops = ops.as_primitive::<arrow_array::types::Int8Type>().iter();
+                let removes = |op: Option<ChangeOp>| {
+                    matches!(op, Some(ChangeOp::Delete | ChangeOp::Truncate))
+                };
+                ops.filter(|op| !removes(op.and_then(ChangeOp::from_code)))
+                    .count()
+            }
+            _ => staged.batch.num_rows(),
+        }
     }
 
     /// Merges `merging`, the rows the commit publishes into merge tables, into `store`: a child
@@ -2463,6 +2491,8 @@ const BROKEN: &[(&str, &[&str])] = &[
     ("swap_others", &["D-OWNED"]),
     ("stale_claims", &["D-DROP"]),
     ("miscount", &["D-COMMIT"]),
+    ("count_appended", &["D-COMMIT"]),
+    ("count_upserts", &["D-COMMIT"]),
     ("republish", &["D-LANDED", "D-RETRY"]),
     ("ignore_after", &["D-LANDED"]),
     ("uncoded_stale", &["D-LANDED"]),
@@ -2472,7 +2502,7 @@ const BROKEN: &[(&str, &[&str])] = &[
     ("shared_state", &["D-STATE"]),
     ("forget_state", &["D-STATE"]),
     ("ignore_deletes", &["D-STATE"]),
-    ("keep_staging", &["D-DISCARD", "D-REPLACE"]),
+    ("keep_staging", &["D-COMMIT", "D-DISCARD", "D-REPLACE"]),
     ("keep_abandoned", &["D-DISCARD"]),
     ("no_fence", &["D-FENCE"]),
     ("wrong_fence_kind", &["D-DROP", "D-FENCE"]),
@@ -2544,7 +2574,7 @@ const BROKEN: &[(&str, &[&str])] = &[
     ("decode_only_strings", &["D-ENCODING"]),
     (
         "one_table_per_segment",
-        &["D-REPLACE", "D-CHILDREN", "D-TABLES"],
+        &["D-COMMIT", "D-REPLACE", "D-CHILDREN", "D-TABLES"],
     ),
     ("children_merge_by_key", &["D-CHILDREN"]),
     ("ignore_child_tables", &["D-CHILDREN"]),
@@ -2634,6 +2664,48 @@ async fn each_broken_destination_behavior_fails_exactly_its_clauses() {
 }
 
 #[tokio::test]
+async fn each_receipt_miscounted_fails_d_commit_at_the_commit_that_miscounts_it() {
+    // A destination miscounting only what one of the clause's commits stages fails at that
+    // commit.
+    let cases: [(&[&str], &str); 7] = [
+        (
+            &["one_table_per_segment"],
+            "a segment holding two tables' rows",
+        ),
+        (&["count_appended"], "a generation it does not finish"),
+        (
+            &["count_appended", "no_replace"],
+            "a merge's commit of roots and their children",
+        ),
+        (
+            &["keep_staging"],
+            "a root twice and a child of its losing row",
+        ),
+        (&["count_upserts"], "or deleting no row"),
+        (
+            &["count_upserts", "hard_deletes_only"],
+            "or deleting no row",
+        ),
+        (
+            &["count_upserts", "soft_deletes_only"],
+            "or deleting no row",
+        ),
+    ];
+    for (flags, commit) in cases {
+        let name = format!("miscounted+{}", flags.join("+"));
+        let mut config = json!({ "store": name });
+        for flag in flags {
+            config[flag] = json!(true);
+        }
+        let report = certify_destination::<Vault>(config, &VaultProbe(vault(&name))).await;
+        let Some(Outcome::Failed(reason)) = report.outcome("D-COMMIT") else {
+            panic!("{name}: {report}");
+        };
+        assert!(reason.contains(commit), "{name}: {reason}");
+    }
+}
+
+#[tokio::test]
 async fn change_clauses_check_only_what_a_destination_declares_it_does() {
     // Each broken behavior goes unchecked where the destination declares it does not do it.
     let cases: [(&[&str], &[&str]); 7] = [
@@ -2700,6 +2772,21 @@ async fn a_destination_nothing_reads_back_is_still_certified_to_refuse_other_pip
         let passed = matches!(report.outcome("D-OWNED"), Some(Outcome::Passed));
         assert_eq!(passed, outcome, "{flag:?}: {report}");
     }
+}
+
+#[tokio::test]
+async fn a_destination_nothing_reads_back_is_still_certified_to_count_its_receipts() {
+    let config = json!({ "store": "unprobed_receipts" });
+    let report = certify_destination::<Vault>(config, &Unprobed).await;
+    assert_eq!(
+        report.outcome("D-COMMIT"),
+        Some(&Outcome::Passed),
+        "{report}"
+    );
+    let config = json!({ "store": "unprobed_miscounts", "count_appended": true });
+    let report = certify_destination::<Vault>(config, &Unprobed).await;
+    let failed = matches!(report.outcome("D-COMMIT"), Some(Outcome::Failed(_)));
+    assert!(failed, "{report}");
 }
 
 #[tokio::test]

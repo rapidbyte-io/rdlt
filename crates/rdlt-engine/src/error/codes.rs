@@ -237,11 +237,16 @@ pub const PUSH_UNEXPECTED: Code = Code("push_unexpected");
 /// The code of the error for a stream its source cannot read in the plan's read mode.
 pub const READ_MODE_UNSUPPORTED: Code = Code("read_mode_unsupported");
 
-/// The code of the error for a commit the destination answered with the receipt of another.
+/// The code of the error for a commit the destination answered with a receipt of another key:
+/// nothing says the commit landed.
 pub const RECEIPT_MISMATCH: Code = Code("receipt_mismatch");
 
 /// The code of the error for receipts that count more rows or bytes than a total holds.
 pub const RECEIPT_OVERFLOW: Code = Code("receipt_overflow");
+
+/// The code of the error for a commit the destination answered, or a later open found landed, with
+/// a receipt counting other rows than its segments hold: the commit may have landed without them.
+pub const RECEIPT_ROWS_MISMATCH: Code = Code("receipt_rows_mismatch");
 
 /// The code of the error for a reset of a stream whose source cannot read it again from its
 /// beginning.

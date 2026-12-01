@@ -58,7 +58,7 @@ pub struct Report {
     pub attempted: u64,
     /// Wall-clock time from the run's start to its end.
     pub elapsed: Duration,
-    /// Rows committed, from receipts.
+    /// Rows committed, from receipts: those staged in the commits' segments.
     pub rows: u64,
     /// Bytes committed, from receipts.
     pub bytes: u64,
@@ -205,7 +205,8 @@ pub(crate) struct Pending {
 
 impl Pending {
     /// The commit, once `landed`, the receipt the destination holds of the key that landed last,
-    /// shows it landed: the destination's own count of what it published.
+    /// shows it landed: the destination's receipt of the key, whose rows, the rows staged in the
+    /// commit's segments, [`counted`] checks against the seals.
     pub(crate) fn landed(self, landed: &Receipt) -> Option<CommitRecord> {
         (landed.key == self.key).then(|| CommitRecord {
             receipt: landed.clone(),
@@ -242,12 +243,52 @@ impl Committed {
     }
 }
 
+/// Refuses a receipt of `key` that counts `rows` where the seals of `streams`, the commit's,
+/// counted others in its segments, every table's.
+///
+/// # Errors
+///
+/// `receipt_rows_mismatch`, a Destination error no retry mends: the commit may have landed
+/// without its rows, and a retry would open past them. It names the commit's streams, which need
+/// a reset to load them again.
+pub(crate) fn counted(
+    key: CommitKey,
+    rows: u64,
+    streams: &BTreeMap<StreamName, StreamReport>,
+) -> Result<(), Error> {
+    let sealed = streams
+        .values()
+        .map(|stream| stream.rows)
+        .fold(0, u64::saturating_add);
+    if rows == sealed {
+        return Ok(());
+    }
+    let error = if streams.is_empty() {
+        format!(
+            "the destination's receipt of {key} counts {rows} rows, where the commit stages none"
+        )
+    } else {
+        let names: Vec<String> = streams.keys().map(ToString::to_string).collect();
+        format!(
+            "the destination's receipt of {key} counts {rows} rows, where its segments hold \
+             {sealed}: the commit may have landed without them, and its streams need a reset to \
+             load them again: {}",
+            names.join(", ")
+        )
+    };
+    let error = Error::new(ErrorKind::Destination, error).with_code(codes::RECEIPT_ROWS_MISMATCH);
+    Err(match streams.keys().next() {
+        Some(stream) if streams.len() == 1 => error.with_stream(stream),
+        _ => error,
+    })
+}
+
 /// `held` with `more` added, where a total holds it.
 ///
 /// # Errors
 ///
 /// `receipt_overflow`, a Destination error no retry mends: only a destination's receipts count
-/// rows and bytes the engine does not, and none that tells the truth reaches the limit.
+/// bytes the engine does not, and none that tells the truth reaches the limit.
 fn total(held: u64, more: u64) -> Result<u64, Error> {
     held.checked_add(more).ok_or_else(|| {
         Error::new(

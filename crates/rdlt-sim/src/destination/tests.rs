@@ -435,7 +435,7 @@ impl rdlt_connector::testing::Probe for StoreProbe {
 }
 
 #[test]
-fn the_simulated_destination_keeps_history_as_certification_asks() {
+fn the_simulated_destination_keeps_history_and_counts_receipts_as_certification_asks() {
     let registered = World::register_changes(
         "certified-history",
         &mut SplitMix64::new(3),
@@ -451,11 +451,13 @@ fn the_simulated_destination_keeps_history_as_certification_asks() {
         .await
     });
     drop(registered);
-    assert_eq!(
-        report.outcome("D-HIST"),
-        Some(&rdlt_connector::testing::Outcome::Passed),
-        "{report}"
-    );
+    for clause in ["D-HIST", "D-COMMIT"] {
+        assert_eq!(
+            report.outcome(clause),
+            Some(&rdlt_connector::testing::Outcome::Passed),
+            "{clause}: {report}"
+        );
+    }
 }
 
 /// The merge table `name`, keyed by `key` and sequenced by `seq`.

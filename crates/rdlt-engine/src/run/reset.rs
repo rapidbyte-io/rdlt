@@ -1,5 +1,6 @@
 //! Resetting streams: one commit that clears what a pipeline recorded of them.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use rdlt_connector::{
@@ -145,7 +146,7 @@ impl Engine {
             .commit(&meta)
             .await
             .map_err(|error| Error::connector(Side::Destination, "committing the reset", error))?;
-        crate::table::answered(&meta, receipt)?;
+        crate::table::answered(&meta, receipt, &BTreeMap::new())?;
         Ok(dropped)
     }
 }

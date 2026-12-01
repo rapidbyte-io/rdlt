@@ -16,6 +16,7 @@ mod landed;
 mod names;
 mod owned;
 mod read;
+mod receipts;
 mod retried;
 mod rows;
 mod sequences;
@@ -372,14 +373,17 @@ impl Bench<'_> {
         expect_rows(&self.published_rows().await?, &[])
     }
 
-    /// Stages two segments and commits one: the other stays staged.
+    /// Stages two segments and commits one: the other stays staged, where the probe reads; and
+    /// each receipt, in every write mode the destination takes, counts the rows its commit's
+    /// segments staged, which needs nothing read back.
     async fn commits_publish(&self) -> Result<(), Violation> {
         let mut opened = self.staged(self.destination, &[1, 2]).await?;
         let receipt = commit(&mut opened, meta(&[1], Vec::new())).await?;
-        if receipt.rows != 3 {
-            return Err(format!("the receipt reports {} rows, expected 3", receipt.rows).into());
+        receipts::counted("an append", receipt.rows, 3)?;
+        if self.probe.reads() {
+            expect_rows(&self.published_rows().await?, &[1])?;
         }
-        expect_rows(&self.published_rows().await?, &[1])
+        self.receipts_count_what_was_staged().await
     }
 }
 

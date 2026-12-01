@@ -10,10 +10,11 @@ use arrow_schema::DataType;
 
 use super::evolving::GENERATION;
 use super::identifiers::Identifiers;
+use super::receipts::counted;
 use super::sequences::sequence;
 use super::{Bench, commit, meta};
 use crate::change::{ChangeOp, OP_COLUMN, SEQ_COLUMN, UNCHANGED_COLUMN};
-use crate::commit::CommitMeta;
+use crate::commit::{CommitMeta, Receipt};
 use crate::destination::{ChangeColumns, Deletion, MergeKey, TableChange, TableRef};
 use crate::id::SegmentId;
 use crate::meta::DELETED_AT_COLUMN;
@@ -172,22 +173,62 @@ impl Bench<'_> {
     ) -> Result<Vec<Vec<Marked>>, Violation> {
         let mut published = Vec::with_capacity(commits.len());
         for changes in commits {
-            let mut opened = self.open(self.destination).await?;
-            let create = TableChange::Create {
-                table: table.clone(),
-                schema: stored(self.names, soft),
-            };
-            bounded_call("apply_schema", opened.session.apply_schema(&create)).await?;
-            let mut writer = bounded_call("table writer", opened.session.writer(table)).await?;
-            let batch = written(self.names, changes, soft);
-            bounded_call("write", writer.write(SegmentId(1), batch)).await?;
-            bounded_call("flush", writer.flush()).await?;
-            commit(&mut opened, meta(&[1], Vec::new())).await?;
-            drop(writer);
-            bounded_call("close", opened.session.close()).await?;
+            self.committed_changes(table, soft, changes).await?;
             published.push(self.marked(table).await?);
         }
         Ok(published)
+    }
+
+    /// Commits `changes` to `table`, merging a change stream whose deletes and truncates are
+    /// `soft` or hard, in a session of its own; the commit's receipt.
+    async fn committed_changes(
+        &self,
+        table: &TableRef,
+        soft: bool,
+        changes: &[Change],
+    ) -> Result<Receipt, Violation> {
+        let mut opened = self.open(self.destination).await?;
+        let create = TableChange::Create {
+            table: table.clone(),
+            schema: stored(self.names, soft),
+        };
+        bounded_call("apply_schema", opened.session.apply_schema(&create)).await?;
+        let mut writer = bounded_call("table writer", opened.session.writer(table)).await?;
+        let batch = written(self.names, changes, soft);
+        bounded_call("write", writer.write(SegmentId(1), batch)).await?;
+        bounded_call("flush", writer.flush()).await?;
+        let receipt = commit(&mut opened, meta(&[1], Vec::new())).await?;
+        drop(writer);
+        bounded_call("close", opened.session.close()).await?;
+        Ok(receipt)
+    }
+
+    /// A change stream's commits, each in a session of its own, count in their receipts the rows
+    /// they staged: an upsert; then the key's upsert behind its sequence, which changes nothing,
+    /// beside, where the destination removes rows a change stream deletes, a delete of a key no
+    /// row holds.
+    pub(super) async fn changes_are_counted(&self) -> Result<(), Violation> {
+        let modes = self.destination.capabilities().delete_modes;
+        // Whether the delete of a key no row holds is soft, where the destination removes rows a
+        // change stream deletes: hard where it can.
+        let deleting = match (modes.hard, modes.soft) {
+            (true, _) => Some(false),
+            (false, true) => Some(true),
+            (false, false) => None,
+        };
+        let soft = deleting.unwrap_or(false);
+        let table = self.changed_table("receipts", soft);
+        let first = self
+            .committed_changes(&table, soft, &[upsert(1, "a", 5)])
+            .await?;
+        counted("a change merge's commit", first.rows, 1)?;
+        let mut behind = vec![upsert(1, "b", 3)];
+        if deleting.is_some() {
+            behind.push(delete(9, 6, 60));
+        }
+        let second = self.committed_changes(&table, soft, &behind).await?;
+        let what = "a change merge's commit behind its key's sequence, or deleting no row";
+        counted(what, second.rows, behind.len())
     }
 
     /// Replaces `table`'s rows whole with a generation holding `rows`, in a session of its own.

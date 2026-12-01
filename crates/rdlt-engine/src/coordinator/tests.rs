@@ -14,7 +14,7 @@ mod seals;
 mod state;
 mod told;
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -58,6 +58,9 @@ type Tries = Arc<Mutex<VecDeque<Try>>>;
 type Acks = Arc<Mutex<Vec<(StreamName, Vec<(PartitionId, Cursor)>)>>>;
 /// Every report made, accepted or not, with how many commits had landed when it was, in order.
 type Asked = Arc<Mutex<Vec<(Vec<(PartitionId, Cursor)>, usize)>>>;
+/// The rows sealed in each segment, which the destination counts in the receipt of the commit
+/// that publishes the segment, as a destination counts what it staged.
+type Staged = Arc<Mutex<BTreeMap<SegmentId, u64>>>;
 /// How the source answers its next reports, in order; it accepts every report past them.
 type Answers = Arc<Mutex<VecDeque<Answer>>>;
 
@@ -110,6 +113,7 @@ struct Recorder {
     skewed: bool,
     /// How long a commit takes.
     pace: Duration,
+    staged: Staged,
 }
 
 impl DestinationSession for Recorder {
@@ -147,6 +151,14 @@ impl DestinationSession for Recorder {
                 return Ok(landed.clone());
             }
             self.commits.lock().push(meta.clone());
+            let rows = {
+                let mut staged = self.staged.lock();
+                let rows = meta
+                    .segments
+                    .iter()
+                    .filter_map(|segment| staged.remove(&segment));
+                rows.sum()
+            };
             let skew = u64::from(self.skewed);
             let receipt = Receipt {
                 key: CommitKey {
@@ -154,7 +166,7 @@ impl DestinationSession for Recorder {
                     ..meta.key
                 },
                 committed_at: UNIX_EPOCH,
-                rows: meta.segments.len(),
+                rows,
                 bytes: 0,
             };
             self.landed = Some(receipt.clone());
@@ -297,8 +309,8 @@ fn phased(named: &[&str]) -> StreamRun {
         .collect();
     changes.phases = Some(super::Phases {
         phase: None,
-        reading: std::collections::BTreeMap::new(),
-        committed: std::collections::BTreeMap::new(),
+        reading: BTreeMap::new(),
+        committed: BTreeMap::new(),
         begun: None,
         settled: false,
         template: super::Template {
@@ -339,6 +351,8 @@ struct Harness {
     asked: Asked,
     log: Arc<Mutex<AttemptLog>>,
     closed: Arc<AtomicBool>,
+    /// The rows sealed in each segment not yet committed.
+    staged: Staged,
     latest: Arc<Latest>,
     budget: crate::budget::MemoryBudget,
     tally: Arc<Tally>,
@@ -438,12 +452,18 @@ impl Setup {
     }
 
     /// The coordinator, not yet running, and the handles a test drives it through.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "every part of a coordinator and of its harness, one to a line"
+    )]
     async fn coordinator(self) -> (Coordinator, Harness) {
         let (commits, acks) = (Commits::default(), Acks::default());
         let (progress, progress_feed) = mpsc::unbounded_channel();
         let (barrier_sender, barrier) = watch::channel(0);
         let (sent, closed) = (Sent::default(), Arc::<AtomicBool>::default());
-        let session = SharedSession::new(Box::new(self.recorder(&commits, &sent, &closed)));
+        let staged = Staged::default();
+        let recorder = self.recorder((&commits, &sent, &staged), &closed);
+        let session = SharedSession::new(Box::new(recorder));
         let harness = Harness {
             progress,
             barrier,
@@ -457,6 +477,7 @@ impl Setup {
             asked: Asked::default(),
             log: Arc::default(),
             closed,
+            staged,
             latest: Arc::default(),
             budget: crate::budget::budget(self.budget),
             tally: Arc::default(),
@@ -521,7 +542,11 @@ fn told(harness: &Harness) -> (Arc<dyn crate::env::Env>, Arc<Live>, Announcer) {
 impl Setup {
     /// The destination session recording what it lands into `commits` and every try into
     /// `sent`, answering tries as the setup says.
-    fn recorder(&self, commits: &Commits, sent: &Sent, closed: &Arc<AtomicBool>) -> Recorder {
+    fn recorder(
+        &self,
+        (commits, sent, staged): (&Commits, &Sent, &Staged),
+        closed: &Arc<AtomicBool>,
+    ) -> Recorder {
         Recorder {
             commits: Arc::clone(commits),
             sent: Arc::clone(sent),
@@ -530,6 +555,7 @@ impl Setup {
             closed: Arc::clone(closed),
             skewed: self.skew_receipts,
             pace: self.pace,
+            staged: Arc::clone(staged),
         }
     }
 
@@ -566,6 +592,9 @@ fn writers(tables: &Arc<Tables>) -> Writers {
 
 impl Harness {
     fn send(&self, progress: Progress) {
+        if let Progress::Sealed(seal) = &progress {
+            *self.staged.lock().entry(seal.segment).or_default() += seal.rows;
+        }
         self.progress.send(progress).unwrap();
     }
 

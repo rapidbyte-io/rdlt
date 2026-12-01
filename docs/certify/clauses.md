@@ -75,7 +75,7 @@ A certification cut at its timeout reports what it saw: the clauses already chec
 | `D-CHECK` | check succeeds exactly when opening a session does, and both do for a valid configuration | — |
 | `D-EPOCH` | each open returns a higher epoch than every earlier open of its pipeline, a commit that drops its tables and deletes its state between them included | — |
 | `D-STAGING` | staged segments are invisible until committed | — |
-| `D-COMMIT` | a commit publishes exactly its segments and reports their rows | — |
+| `D-COMMIT` | a commit publishes exactly its segments, and its receipt counts the rows staged in them, every table's, in every write mode, whatever the commit made of them | — |
 | `D-LANDED` | the commit whose key landed last, sent again from its session or a newer one, returns its receipt and publishes nothing; a commit expecting another key landed fails fenced, coded commit_stale, and publishes nothing | — |
 | `D-RETRY` | a commit whose try failed is taken again from its session, the same commit by the same key, the session's other work between: one lost before it landed lands whole once, one that landed returns its receipt and publishes nothing again, and, where the destination replaces and drops tables, one that failed after swapping its generation in published nothing and lands whole once what failed it is gone | — |
 | `D-STATE` | committed state records are returned by the next open of their pipeline, and by no other pipeline's | — |

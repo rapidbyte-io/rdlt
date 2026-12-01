@@ -241,7 +241,10 @@ pub struct Receipt {
     pub key: CommitKey,
     /// When the destination committed.
     pub committed_at: SystemTime,
-    /// Rows published.
+    /// The rows staged in the commit's segments, every table's, child tables included: not the
+    /// rows a merge changed, nor those readers can see.
+    ///
+    /// The engine refuses a receipt whose rows are not those it sealed in the commit's segments.
     pub rows: u64,
     /// Bytes published, as the destination measures them.
     pub bytes: u64,

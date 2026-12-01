@@ -202,7 +202,12 @@ async fn a_status_counts_a_lost_answer_once_the_attempt_that_finds_it_landed_ope
         epoch: Epoch(2),
         seq: 1,
     };
-    let streams = [(StreamName::new("orders").unwrap(), StreamReport::default())];
+    // The seals counted the rows the destination's receipt counts.
+    let sealed = StreamReport {
+        rows: 4,
+        ..StreamReport::default()
+    };
+    let streams = [(StreamName::new("orders").unwrap(), sealed)];
     let lost = AttemptLog {
         opened: Some(Epoch(2)),
         pending: Some(Pending {

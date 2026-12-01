@@ -23,7 +23,9 @@ pub const DESTINATION_CLAUSES: &[Clause] = &[
     },
     Clause {
         id: "D-COMMIT",
-        statement: "a commit publishes exactly its segments and reports their rows",
+        statement: "a commit publishes exactly its segments, and its receipt counts the rows \
+                    staged in them, every table's, in every write mode, whatever the commit made \
+                    of them",
         unless: "",
     },
     Clause {
@@ -162,9 +164,8 @@ pub const DESTINATION_CLAUSES: &[Clause] = &[
 
 /// The clauses that read what the destination published, which a probe that reads nothing
 /// cannot check.
-pub(super) const PROBED: [&str; 18] = [
+pub(super) const PROBED: [&str; 17] = [
     "D-STAGING",
-    "D-COMMIT",
     "D-LANDED",
     "D-RETRY",
     "D-DISCARD",

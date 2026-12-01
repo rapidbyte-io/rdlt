@@ -68,7 +68,7 @@ impl Coordinator {
         // The commit completing a stream publishes it: a replace swaps its generation in.
         crash_point!("engine.complete.before", !completing.is_empty());
         let receipt = self
-            .committed(&meta, measured, &collected.positions)
+            .committed((&meta, &streams), measured, &collected.positions)
             .await?;
         crash_point!("engine.complete.after", !completing.is_empty());
         phases.commit = laps.lap();

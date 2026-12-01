@@ -194,6 +194,17 @@ to be taken on trust either. Without the rules below:
 - **What a connector says cannot silently change what was committed.**
   - A receipt must answer its own commit, by its key, or the commit fails as
     `receipt_mismatch`; receipt counters are summed with checked arithmetic.
+  - A receipt's `rows` are the rows staged in the commit's segments, every table's, child tables
+    included: not the rows a merge changed, nor those readers can see. The engine knows them, as
+    the sum of the commit's seals, and checks them before it records or tells anything; a receipt
+    counting other rows fails the commit as `receipt_rows_mismatch`, a Destination error no retry
+    mends, whose message says the commit may have landed without them and names the streams that
+    need a reset: a run started again would open past the rows. A commit whose answer was lost is
+    checked the same way where the next attempt's open finds its receipt landed, before that
+    attempt plans or tells anything. A whole process that ends with a commit in flight takes the
+    commit's seals with it, so no engine checks that one. `D-COMMIT` checks the count in every
+    write mode the destination takes, with or without a probe, since it compares each receipt
+    with the rows its own commit staged.
   - A table's state records the merge key and change time it was loaded by; a keyed write by
     another key or change time, or by an empty catalog key, is refused until the table is reset.
   - Opened state holds each key once; a recorded name map is injective; a recorded table name

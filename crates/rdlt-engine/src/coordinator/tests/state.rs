@@ -66,11 +66,11 @@ async fn state_is_bounded_with_all_the_commits_before_it() {
     setup.budget = 1 << 20;
     setup.policy = crate::config::CommitPolicy::new(None, Some(1), None).unwrap();
     let (task, harness) = setup.start().await;
-    for partition in 0..2 {
+    for (partition, segment) in [(0, 1), (1, 2)] {
         harness.send(Progress::Started { partition });
         harness.seal(
             partition,
-            1,
+            segment,
             1,
             PartitionState::Cursor(padded(32 << 10)),
             None,

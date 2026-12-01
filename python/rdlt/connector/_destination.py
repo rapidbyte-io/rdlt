@@ -117,7 +117,8 @@ def destination(
       staged in `meta["abandoned"]`, applies `meta["state_delta"]` and writes its receipt into
       the fence row, all in one transaction. The receipt is `{"key": meta["key"],
       "committed_at": {"secs_since_epoch": s, "nanos_since_epoch": n}, "rows": rows, "bytes":
-      size}`, the rows and bytes it published.
+      size}`: the rows staged in the commit's segments, every table's, not the rows a merge
+      changed, and the bytes it published.
     - A table belongs to the pipeline that created it: another's schema change or writer raises
       `InvalidConfig(..., code=TABLE_OWNED)`, and a column declared at another type than the
       table holds raises `InvalidData(..., code=SCHEMA_CONFLICT)`.

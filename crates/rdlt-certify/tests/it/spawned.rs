@@ -195,16 +195,11 @@ async fn a_destination_nothing_can_read_is_certified_incompletely() {
     let report = certify_destination(&reference(), config, &Unprobed).await;
     report.assert_none_failed();
     assert_eq!(report.verdict(), Verdict::Incomplete, "{report}");
-    for id in ["D-CHECK", "D-EPOCH", "D-STATE"] {
+    for id in ["D-CHECK", "D-EPOCH", "D-COMMIT", "D-STATE"] {
         assert_eq!(report.outcome(id), Some(&Outcome::Passed), "{id}: {report}");
     }
-    for id in ["D-COMMIT", "K-DESTINATION"] {
-        let outcome = report.outcome(id);
-        assert!(
-            matches!(outcome, Some(Outcome::Unobserved(_))),
-            "{id}: {report}"
-        );
-    }
+    let killed = report.outcome("K-DESTINATION");
+    assert!(matches!(killed, Some(Outcome::Unobserved(_))), "{report}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

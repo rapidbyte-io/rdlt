@@ -333,7 +333,7 @@ async fn receipts_counting_past_a_total_fail_the_run_typed() {
             (ErrorKind::Destination, Some(codes::RECEIPT_OVERFLOW)),
             "{name}"
         );
-        assert_eq!(outcome.report.rows, u64::MAX, "{name}");
+        assert_eq!(outcome.report.bytes, u64::MAX, "{name}");
     }
 }
 
@@ -890,4 +890,56 @@ async fn an_attempt_reads_no_more_partitions_at_once_than_a_plan_may_name() {
         "{error}"
     );
     assert_eq!(started.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_lost_answer_whose_receipt_counts_none_of_its_rows_fails_the_run_and_tells_nothing() {
+    // Every try of the first commit lands and loses its answer, so the attempt fails with it in
+    // flight; the next attempt's open finds it landed, counting none of the rows it staged, and
+    // reads nothing past it.
+    let name = "lost_empty_receipt";
+    let (script, source) = Script::new(vec![ScriptStream::new("events", 1, 10, 5)])
+        .connect(name)
+        .await;
+    let destination = failing(memory(name).await, Step::EmptyLostReceipts);
+    let plan = pipeline(name, [stream("events").read(ReadMode::Incremental)]);
+    let outcome = engine(commit_every(5)).run(plan, source, destination).await;
+    assert_eq!(outcome.report.status, RunStatus::Failed);
+    assert_eq!(outcome.report.attempts.len(), 2);
+    assert_eq!((outcome.report.commits, outcome.report.rows), (0, 0));
+    let error = outcome.error.expect("the run failed");
+    let code = error.code().map(rdlt_engine::Code::as_str);
+    assert_eq!(
+        (error.kind(), code, error.is_retryable()),
+        (ErrorKind::Destination, Some("receipt_rows_mismatch"), false),
+        "{error}"
+    );
+    assert_eq!(error.stream(), Some(&StreamName::new("events").unwrap()));
+    let acks = script.acks.lock().clone();
+    assert!(acks.is_empty(), "{acks:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_receipt_counting_none_of_its_commit_s_rows_fails_the_run_and_tells_nothing() {
+    // The destination may have landed the commit without its rows: a retry would open past them
+    // and succeed, so the run fails at once, and its source hears of none of its positions.
+    let name = "receipt_rows";
+    let (script, source) = Script::new(vec![ScriptStream::new("events", 1, 10, 5)])
+        .connect(name)
+        .await;
+    let destination = failing(memory(name).await, Step::EmptyReceipts);
+    let plan = pipeline(name, [stream("events").read(ReadMode::Incremental)]);
+    let outcome = engine(commit_every(5)).run(plan, source, destination).await;
+    assert_eq!(outcome.report.status, RunStatus::Failed);
+    assert_eq!(outcome.report.attempts.len(), 1);
+    let error = outcome.error.expect("the run failed");
+    let code = error.code().map(rdlt_engine::Code::as_str);
+    assert_eq!(
+        (error.kind(), code, error.is_retryable()),
+        (ErrorKind::Destination, Some("receipt_rows_mismatch"), false),
+        "{error}"
+    );
+    assert_eq!(error.stream(), Some(&StreamName::new("events").unwrap()));
+    let acks = script.acks.lock().clone();
+    assert!(acks.is_empty(), "{acks:?}");
 }

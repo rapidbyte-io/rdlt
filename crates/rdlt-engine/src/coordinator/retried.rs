@@ -2,18 +2,21 @@
 //! by the same key and expecting the same key landed, until it answers otherwise or the run's
 //! retry policy gives up.
 
+use std::collections::BTreeMap;
+
 use rdlt_connector::wire::HOST_CODES;
-use rdlt_connector::{CommitMeta, Receipt};
+use rdlt_connector::{CommitMeta, Receipt, StreamName};
 
 use super::{Coordinator, cancelled};
 use crate::error::{Error, Origin, Side};
 use crate::event::{EventKind, Scope};
+use crate::report::StreamReport;
 use crate::run::backoff;
 
 impl Coordinator {
-    /// The receipt of `meta`, sent until the destination answers it other than transiently, as
-    /// many times at most as the run makes attempts, each wait between drawn as the run's are
-    /// and told of, and each try sent again noted for the run's status.
+    /// The receipt of `meta`, of `streams`, sent until the destination answers it other than
+    /// transiently, as many times at most as the run makes attempts, each wait between drawn as
+    /// the run's are and told of, and each try sent again noted for the run's status.
     ///
     /// The session is locked for each try alone, so table writers open and schema changes apply
     /// between them; partitions read on, and what they seal waits for the next commit. Once the
@@ -22,11 +25,16 @@ impl Coordinator {
     ///
     /// # Errors
     ///
-    /// The destination's error where it answered otherwise, or transiently on the last try;
-    /// that error too where the run is asked to stop after committing during a wait; a cancelled
-    /// error where the attempt is cancelled during a wait, or a try in flight goes unanswered for
-    /// the close wait after the cancel.
-    pub(super) async fn tried(&self, meta: &CommitMeta) -> Result<Receipt, Error> {
+    /// The destination's error where it answered otherwise, or transiently on the last try; a
+    /// receipt of another commit or of other rows, as [`answered`](crate::table::answered) refuses
+    /// it; that error too where the run is asked to stop after committing during a wait; a
+    /// cancelled error where the attempt is cancelled during a wait, or a try in flight goes
+    /// unanswered for the close wait after the cancel.
+    pub(super) async fn tried(
+        &self,
+        meta: &CommitMeta,
+        streams: &BTreeMap<StreamName, StreamReport>,
+    ) -> Result<Receipt, Error> {
         let retry = self.parts.retry;
         let mut tries = 0;
         loop {
@@ -35,7 +43,7 @@ impl Coordinator {
                 biased;
                 // An answer and the end of its wait together: the answer wins, so a commit that
                 // landed is recorded.
-                answered = session.commit(meta) => answered?,
+                answered = session.commit(meta, streams) => answered?,
                 () = self.given_up() => return Err(cancelled()),
             };
             let error = match answered {

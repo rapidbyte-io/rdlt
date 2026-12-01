@@ -47,7 +47,7 @@ use crate::error::Error;
 use crate::event::Announcer;
 use crate::partition::{Latest, Progress, Slots};
 use crate::plan::WriteMode;
-use crate::report::{AttemptEnd, AttemptLog, Tally, Trigger};
+use crate::report::{AttemptEnd, AttemptLog, StreamReport, Tally, Trigger};
 use crate::status::{Live, RunClock};
 use crate::stored::{Measured, Stored};
 use crate::table::Tables;
@@ -423,18 +423,18 @@ impl Coordinator {
         self.sealed.push(stream, seal);
     }
 
-    /// Commits `meta`, whose state changes are `measured` and whose partitions stand at
-    /// `positions`, in the destination's session, sent again in place where the destination
-    /// answers it transiently.
+    /// Commits `meta`, of `streams`, whose state changes are `measured` and whose partitions
+    /// stand at `positions`, in the destination's session, sent again in place where the
+    /// destination answers it transiently.
     async fn committed(
         &mut self,
-        meta: &CommitMeta,
+        (meta, streams): (&CommitMeta, &BTreeMap<StreamName, StreamReport>),
         measured: Measured,
         positions: &BTreeMap<usize, PartitionState>,
     ) -> Result<Receipt, Error> {
         crash_point!("engine.commit.before");
         let receipt = self
-            .tried(meta)
+            .tried(meta, streams)
             .instrument(tracing::info_span!("rdlt.commit.publish"))
             .await?;
         crash_point!("engine.commit.after");

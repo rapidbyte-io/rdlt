@@ -1,14 +1,16 @@
 //! The destination session an attempt shares: the coordinator commits through it, and partitions
 //! change tables and open table writers through it.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use rdlt_connector::{
-    CommitMeta, ConnectorError, DestinationSession, DestinationWriter, Receipt, TableChange,
-    TableRef,
+    CommitMeta, ConnectorError, DestinationSession, DestinationWriter, Receipt, StreamName,
+    TableChange, TableRef,
 };
 
 use crate::error::{Error, ErrorKind, Side, codes};
+use crate::report::{StreamReport, counted};
 
 /// The destination session, shared by the coordinator's commits and the partitions' schema
 /// changes until the coordinator closes it.
@@ -54,15 +56,16 @@ impl SharedSession {
         Ok(session.as_mut().ok_or_else(closed)?.writer(table).await)
     }
 
-    /// Commits `meta`; a receipt the destination answers with is the commit's own, as
-    /// [`answered`] checks.
+    /// Commits `meta`, of `streams`; a receipt the destination answers with is the commit's own,
+    /// as [`answered`] checks.
     pub(crate) async fn commit(
         &self,
         meta: &CommitMeta,
+        streams: &BTreeMap<StreamName, StreamReport>,
     ) -> Result<rdlt_connector::Result<Receipt>, Error> {
         let mut session = self.0.lock().await;
         match session.as_mut().ok_or_else(closed)?.commit(meta).await {
-            Ok(receipt) => answered(meta, receipt).map(Ok),
+            Ok(receipt) => answered(meta, receipt, streams).map(Ok),
             Err(error) => Ok(Err(error)),
         }
     }
@@ -79,24 +82,31 @@ impl SharedSession {
     }
 }
 
-/// `receipt`, where it is the receipt of the commit `meta` describes.
+/// `receipt`, where it is the receipt of the commit `meta` describes and counts the rows the
+/// seals of `streams`, the commit's, counted in its segments.
 ///
 /// # Errors
 ///
 /// A receipt of another key is `receipt_mismatch`, a Destination error that no retry mends: its
-/// sources would be told positions of a commit the destination never made.
-pub(crate) fn answered(meta: &CommitMeta, receipt: Receipt) -> Result<Receipt, Error> {
-    if receipt.answers(meta) {
-        return Ok(receipt);
+/// sources would be told positions of a commit the destination never made. One of its key that
+/// counts other rows is `receipt_rows_mismatch`, as [`counted`] refuses it.
+pub(crate) fn answered(
+    meta: &CommitMeta,
+    receipt: Receipt,
+    streams: &BTreeMap<StreamName, StreamReport>,
+) -> Result<Receipt, Error> {
+    if !receipt.answers(meta) {
+        return Err(Error::new(
+            ErrorKind::Destination,
+            format!(
+                "the destination answered {} with the receipt of {}",
+                meta.key, receipt.key
+            ),
+        )
+        .with_code(codes::RECEIPT_MISMATCH));
     }
-    Err(Error::new(
-        ErrorKind::Destination,
-        format!(
-            "the destination answered {} with the receipt of {}",
-            meta.key, receipt.key
-        ),
-    )
-    .with_code(codes::RECEIPT_MISMATCH))
+    counted(meta.key, receipt.rows, streams)?;
+    Ok(receipt)
 }
 
 fn closed() -> Error {

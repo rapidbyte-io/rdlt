@@ -256,8 +256,13 @@ pub(crate) enum Step {
     CommitOnce,
     /// Every commit lands, and is answered with the receipt of the commit after it.
     SkewReceipts,
-    /// Every commit lands, and its receipt counts as many rows as a total holds.
+    /// Every commit lands, and its receipt counts as many bytes as a total holds.
     InflateReceipts,
+    /// Every commit lands, and its receipt counts none of the rows its segments hold.
+    EmptyReceipts,
+    /// Every commit lands and its response is lost, and the receipt an open finds of it counts
+    /// none of the rows its segments hold.
+    EmptyLostReceipts,
     /// Every write and flush waits for ever.
     StallWrites,
     /// Every write is staged, and every flush waits for ever.
@@ -332,6 +337,11 @@ impl Destination for Failing {
             if self.step == Step::EpochPastColumn {
                 opened.epoch = rdlt_connector::Epoch(u64::MAX);
             }
+            if self.step == Step::EmptyLostReceipts
+                && let Some(landed) = opened.landed.as_mut()
+            {
+                landed.rows = 0;
+            }
             Ok(OpenedSession {
                 session: Box::new(FailingSession {
                     inner: opened.session,
@@ -386,6 +396,9 @@ impl DestinationSession for FailingSession {
         }
         Box::pin(async move {
             let receipt = self.inner.commit(meta).await?;
+            if self.step == Step::EmptyLostReceipts {
+                return Err(lost());
+            }
             let loses = matches!(self.step, Step::LoseResponse | Step::LoseResponseThenOpen);
             if loses && !self.lost.swap(true, Ordering::SeqCst) {
                 return Err(lost());
@@ -399,9 +412,10 @@ impl DestinationSession for FailingSession {
                     ..receipt
                 },
                 Step::InflateReceipts => Receipt {
-                    rows: u64::MAX,
+                    bytes: u64::MAX,
                     ..receipt
                 },
+                Step::EmptyReceipts => Receipt { rows: 0, ..receipt },
                 _ => receipt,
             })
         })

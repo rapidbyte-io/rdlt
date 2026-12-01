@@ -6,7 +6,7 @@ mod tests;
 
 use rdlt_connector::{PipelineId, Receipt};
 
-use super::{AttemptRecord, Pending, Report};
+use super::{AttemptRecord, Pending, Report, counted};
 use crate::error::Error;
 
 /// A run's report so far, and a failed attempt's commit whose answer was lost.
@@ -38,12 +38,15 @@ impl Ledger {
     /// landed: what it credited.
     ///
     /// A failed attempt's commit in flight is credited, to the attempt whose epoch its key names,
-    /// where `landed` is that commit; where it is another, the commit never landed or a later one
-    /// landed on it, and goes uncredited. Until an attempt opens, the commit stays in flight.
+    /// where `landed` is that commit and counts the rows its seals counted; where it is another,
+    /// the commit never landed or a later one landed on it, and goes uncredited. Until an attempt
+    /// opens, the commit stays in flight.
     ///
     /// # Errors
     ///
-    /// `receipt_overflow` where the commit takes the run's totals past what they hold.
+    /// `receipt_rows_mismatch` where `landed` is the commit and counts other rows, as
+    /// [`counted`](super::counted) refuses it; `receipt_overflow` where the commit takes the run's
+    /// totals past what they hold.
     pub(crate) fn opened(&mut self, landed: Option<&Receipt>) -> Result<Option<Credit>, Error> {
         let Some(pending) = self.unresolved.take() else {
             return Ok(None);
@@ -51,6 +54,7 @@ impl Ledger {
         let Some(commit) = landed.and_then(|landed| pending.landed(landed)) else {
             return Ok(None);
         };
+        counted(commit.receipt.key, commit.receipt.rows, &commit.streams)?;
         let credit = Credit {
             rows: commit.receipt.rows,
             bytes: commit.receipt.bytes,

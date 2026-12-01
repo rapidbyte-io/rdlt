@@ -9,7 +9,7 @@ use super::identifiers::Identifiers;
 use super::sequences::sequence;
 use super::{Bench, commit, meta};
 use crate::change::SEQ_COLUMN;
-use crate::commit::{ChildTable, CommitMeta};
+use crate::commit::{ChildTable, CommitMeta, Receipt};
 use crate::destination::{
     DestinationSession, DestinationWriter, MergeKey, RootKey, TableChange, TableRef,
 };
@@ -35,22 +35,7 @@ impl Bench<'_> {
     /// without items; root 4 keeps what the first commit gave it. It stages nothing for the
     /// second child table, which it lists, and which loses the tags of root 1 all the same.
     pub(super) async fn children_follow_their_roots(&self) -> Result<(), Violation> {
-        let [roots, items, tags] = self.family();
-        let mut opened = self.open(self.destination).await?;
-        create(self.names, &mut opened.session, &roots, &[&items, &tags]).await?;
-        let mut writers = Vec::new();
-        for table in [&roots, &items, &tags] {
-            writers.push(bounded_call("table writer", opened.session.writer(table)).await?);
-        }
-        stage(self.names, &mut writers).await?;
-        let child_tables: Vec<ChildTable> = [&items, &tags].into_iter().map(child_table).collect();
-        for segment in [1, 2] {
-            let commit_meta = CommitMeta {
-                child_tables: child_tables.clone(),
-                ..meta(&[segment], Vec::new())
-            };
-            commit(&mut opened, commit_meta).await?;
-        }
+        let ([roots, items, tags], _) = self.merged_family().await?;
         let roots = self.read(&roots).await?.rows();
         if roots != 4 {
             return Err(
@@ -72,6 +57,31 @@ impl Bench<'_> {
                 Listed(&tags)
             )))
         }
+    }
+
+    /// Stages the clause's roots and their children in two segments, the second's root 3 twice
+    /// and with a child of its losing row, and commits each segment: the tables, and each commit's
+    /// receipt.
+    pub(super) async fn merged_family(&self) -> Result<([TableRef; 3], [Receipt; 2]), Violation> {
+        let [roots, items, tags] = self.family();
+        let mut opened = self.open(self.destination).await?;
+        create(self.names, &mut opened.session, &roots, &[&items, &tags]).await?;
+        let mut writers = Vec::new();
+        for table in [&roots, &items, &tags] {
+            writers.push(bounded_call("table writer", opened.session.writer(table)).await?);
+        }
+        stage(self.names, &mut writers).await?;
+        let child_tables: Vec<ChildTable> = [&items, &tags].into_iter().map(child_table).collect();
+        let mut receipts = Vec::with_capacity(2);
+        for segment in [1, 2] {
+            let commit_meta = CommitMeta {
+                child_tables: child_tables.clone(),
+                ..meta(&[segment], Vec::new())
+            };
+            receipts.push(commit(&mut opened, commit_meta).await?);
+        }
+        let receipts = <[Receipt; 2]>::try_from(receipts).expect("one receipt a segment");
+        Ok(([roots, items, tags], receipts))
     }
 
     /// The clause's root table, merging by `id`, and two child tables following it.

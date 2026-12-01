@@ -107,8 +107,11 @@ async fn a_destination_whose_published_data_cannot_be_read_is_certified_incomple
     // What nothing read back was not observed: nothing failed, and the report does not pass.
     report.assert_none_failed();
     assert_eq!(report.verdict(), Verdict::Incomplete, "{report}");
-    // Ownership is checked by the refusals, which need nothing read back.
-    let unread = ["D-CHECK", "D-EPOCH", "D-STATE", "D-OWNED", "D-DROP"];
+    // Ownership is checked by the refusals, and receipts by the rows each commit staged,
+    // which need nothing read back.
+    let unread = [
+        "D-CHECK", "D-EPOCH", "D-COMMIT", "D-STATE", "D-OWNED", "D-DROP",
+    ];
     for id in unread {
         assert_eq!(report.outcome(id), Some(&Outcome::Passed), "{report}");
     }

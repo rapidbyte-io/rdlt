@@ -162,8 +162,10 @@ class Unread:
 
 def test_a_destination_that_reads_nothing_back_leaves_those_clauses_unobserved() -> None:
     certification = certify_destination(Unread, config={"store": "unread"})
-    assert certification.result("D-EPOCH").outcome == "passed"
-    for clause in ("D-COMMIT", "K-DESTINATION"):
+    # A receipt's count needs nothing read back; what a commit published does.
+    for clause in ("D-EPOCH", "D-COMMIT"):
+        assert certification.result(clause).outcome == "passed", clause
+    for clause in ("D-STAGING", "K-DESTINATION"):
         assert certification.result(clause).outcome == "unobserved", clause
 
 
