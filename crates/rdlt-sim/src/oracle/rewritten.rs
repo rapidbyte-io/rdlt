@@ -56,9 +56,9 @@ struct Left {
 }
 
 /// The streams of the world `seed`, of `workload`, an operator writes anew, drawn from a generator
-/// of their own, so every other draw of the seed is as it was: each stream draws alike whatever it
-/// is, and one in two that is read in full from the drawn phase on is written anew in it or a later
-/// one, as a replace where it appends and as an append where it replaces.
+/// of their own, so which streams every other dimension draws is as it was: each stream draws
+/// alike whatever it is, and one in two that is read in full from the drawn phase on is written
+/// anew in it or a later one, as a replace where it appends and as an append where it replaces.
 pub(super) fn rewriting(seed: Seed, workload: &Workload) -> Rewriting {
     let mut rng = SplitMix64::new(seed.value() ^ REWRITE);
     let mut rewriting = Rewriting::default();
@@ -89,13 +89,15 @@ fn rewritten_as(stream: &SimStream, phase: usize) -> Option<WriteMode> {
 impl Simulation {
     /// Writes anew, before a run of `phase`, each stream drawn to be written anew in it or an
     /// earlier phase whose full read an earlier run began is left part way with rows of it landed,
-    /// noting it for the phase's check; the pipelines, by index, of the streams it writes anew now,
-    /// which must succeed again for their tables to hold what the model has them hold.
+    /// and that no reset raced, as the model follows its full reads in their order, noting it for
+    /// the phase's check; the pipelines, by index, of the streams it writes anew now, which must
+    /// succeed again for their tables to hold what the model has them hold.
     pub(super) fn rewrite(&mut self, phase: usize) -> Vec<usize> {
         let mut rewritten = Vec::new();
         for (&index, rewrite) in &self.rewriting.drawn {
             let relaxed = &mut self.relaxed[index];
-            if relaxed.rewritten.is_some() || phase < rewrite.phase {
+            let kept = relaxed.rewritten.is_some() || relaxed.raced.is_some();
+            if kept || phase < rewrite.phase {
                 continue;
             }
             let stream = &self.world.workload.streams[index];

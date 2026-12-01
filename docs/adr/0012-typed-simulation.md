@@ -57,9 +57,9 @@ every stored cell by type.
     checkpoint to the next read holds two or more whole checkpoint groups, so the rows left are one
     group, read again in the batches of the phase that first held them; and a bounded partition a
     first read ending on rows finished does not grow, as it is done;
-  - a stream drawn to be written anew is never reset, as the model follows its full reads in the
-    order they completed, which a reset with its tables would cut short, before the switch or
-    after it; and one written anew in its first phase counts toward no combination, as that phase
+  - a stream written anew is never reset, and one a reset raced is written anew no more, as the
+    model follows its full reads in the order they completed, which a reset with its tables would
+    cut short; and one written anew in its first phase counts toward no combination, as that phase
     did not hold it as its combination writes it.
 - **The oracle reads every cell by type.** The destination keeps each stored row's Arrow data. For
   every row the model expects, as often as the model expects it, the oracle requires each source
