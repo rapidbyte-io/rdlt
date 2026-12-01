@@ -92,11 +92,12 @@ falls short four ways:
   connector leads a group of its own, and a thread of the host, which outlives the runtime that
   spawned the connector, owns it.
   - The group is signalled only while its leader is seen to be the host's unreaped child
-    (`waitid` with `WNOWAIT`), under a lock the thread reaps under: the group's id, the
-    leader's, cannot belong to anything else then. Each signal goes to the leader's own process
-    as well, which may have left the group it was started to lead. A leader something else
-    reaped, as happens in a process that ignores `SIGCHLD` or waits for any child, is sent
-    nothing and not waited for.
+    (`waitid` with `WNOWAIT`), under a lock the thread takes to mark the leader as being reaped,
+    before it reaps without it: the group's id, the leader's, cannot belong to anything else
+    while it is signalled, and from the mark on nothing signals the group, and nothing that
+    would waits on the reap. Each signal goes to the leader's own process as well, which may
+    have left the group it was started to lead. A leader something else reaped, as happens in a
+    process that ignores `SIGCHLD` or waits for any child, is sent nothing and not waited for.
   - A stop closes the leader's input and sends `SIGTERM` before it returns, and the thread
     sends `SIGKILL` once the leader has exited or its grace has passed; a kill sends `SIGKILL`
     at once; a leader that exits by itself has its group killed. Only then is the leader

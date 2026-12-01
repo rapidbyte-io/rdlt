@@ -18,7 +18,6 @@ use rdlt_host::{Ended, Played, Playing};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, DuplexStream};
 use tokio::sync::{Notify, mpsc};
 use tokio::task::AbortHandle;
-use tokio_util::sync::CancellationToken;
 
 use super::Installed;
 use crate::network::Serving;
@@ -352,14 +351,6 @@ impl End {
     }
 }
 
-/// Resolves when `killed` is cancelled; never, where nothing may kill the process.
-async fn killed(killed: Option<&CancellationToken>) {
-    match killed {
-        Some(killed) => killed.cancelled().await,
-        None => std::future::pending().await,
-    }
-}
-
 /// Says `canary` on `stderr`, at the end of a line as a connector logging its configuration
 /// does, and where `long`, also where the host's read of a long line stops within it.
 async fn say(stderr: &mut DuplexStream, canary: &str, long: bool) {
@@ -400,7 +391,7 @@ async fn life(life: Life) {
             biased;
             // A kill ends the process at once: each call it was answering ends with its
             // connection, a commit under way among them; a stop comes next.
-            () = killed(playing.killed.as_ref()) => break End::Killed,
+            () = playing.killed.cancelled() => break End::Killed,
             () = playing.stopped.cancelled() => break End::Stopped,
             () = control.ends.notified() => break End::Exited,
             said = saying.recv(), if listening => match said {

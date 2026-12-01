@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use parking_lot::Mutex;
 
-use super::super::{Held, State};
+use super::super::{Held, Leading, State};
 use super::{
     GROUPS, Lingering, OWNED, REMAINING, StopsSpawned, enter, join, leave, remember, reserve, room,
     stop_spawned, stopping,
@@ -34,7 +34,7 @@ fn the_latest_groups_that_kept_a_member_are_remembered_and_no_more() {
 /// A group's handle with no leader: stopping it does nothing.
 fn idle() -> Arc<Held> {
     let state = State {
-        leader: None,
+        leader: Leading::Gone,
         stdin: None,
         stops: Stops::BySignal,
         grace: Duration::ZERO,

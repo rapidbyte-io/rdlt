@@ -1,8 +1,9 @@
 //! Supervision: a connector that is lost, by its transport failing, missing heartbeats or exiting,
-//! which closes its socket, is started again for the next call, respawned or redialed, and the
-//! engine's retry of the attempt reaches it.
+//! which closes its socket, is started again for the next call, respawned once its process,
+//! killed, has ended, or redialed, and the engine's retry of the attempt reaches it.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use rdlt_connector::wire::TRANSPORT;
 use rdlt_connector::{
@@ -190,6 +191,18 @@ impl Supervisor {
     async fn connection(&self) -> Result<(Arc<Connection>, Words), ConnectorError> {
         let mut running = self.running.lock().await;
         if running.connection.is_spent() {
+            // Nothing starts while the lost process may still run: a call it was answering, which
+            // its caller gave up on, must not land after the calls made on the next.
+            if let Some(process) = &running.process
+                && !process.kill().await
+            {
+                let unended = "the lost connector, or a process holding its standard error, did \
+                               not end once killed";
+                let error = ConnectorError::new(ConnectorErrorKind::Transient, unended)
+                    .with_code(CONNECTOR_LOST)
+                    .with_source(process.last_words(Duration::ZERO).await);
+                return Err(error);
+            }
             let admit = |spec: &v1::ConnectorSpec| self.same_identity(spec);
             let (start, configured) = (&self.start, &self.configured);
             let starting = begin(

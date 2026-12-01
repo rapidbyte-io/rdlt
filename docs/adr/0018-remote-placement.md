@@ -40,8 +40,8 @@ Simulating the host over a network is ADR 0019's.
   - In TLS 1.3 a connector checks the host's certificate after the host's handshake has completed, and a refusal arrives as an alert that the host's first write would only find as a closed connection. An HTTP/2 server speaks first, so the host waits for the connector's first bytes, or its alert. A refused certificate is then `ProviderError::Tls`, and on a redial an `Auth` error, which no retry mends. A connection lost in the handshake stays transient.
   - An unreachable endpoint is `ProviderError::Unreachable`, a malformed one `ProviderError::Endpoint`. A remote placement has no digest.
 - **Supervision covers both placements.**
-  - A lost connector is started again for the next call: respawned when this process spawned it, redialed when it listens elsewhere.
-  - A connector that ends its heartbeat stream is stopping. The host lets its calls in flight finish, and starts it again for the next call. A connection whose transport closed is started again too.
+  - A lost connector is started again for the next call: respawned when this process spawned it, once its process is killed and has ended (ADR 0017), and redialed when it listens elsewhere.
+  - A connector that ends its heartbeat stream is stopping. The host starts it again for the next call. A redialed connector's calls in flight finish meanwhile; a respawned one's end as its process is killed. A connection whose transport closed is started again too.
   - Whatever is started again must serve the spec that was checked at placement: the same id, version and configuration schema. A redial reaches whatever listens at the endpoint now; another connector there is a configuration error, which no retry mends.
   - The host's connections ping over HTTP/2 every heartbeat interval, and give up after the heartbeat's patience.
 - **The placement matrix has its third leg.** The engine's destination-facing scenarios run against the SQLite and files destinations spawned, and listening on the network over mutual TLS. Each run of the remote leg starts its own listening connector, with a CA made for it.

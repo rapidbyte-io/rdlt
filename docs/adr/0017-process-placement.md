@@ -98,13 +98,24 @@ over a network ADR 0019's.
   - Dropping a placed connector stops it: before the drop returns its standard input closes
     and its process group receives `SIGTERM`, and after the grace period (10 s by default) the
     thread that owns the group sends `SIGKILL`. That kill needs a host still running, so a host
-    calls `rdlt_host::stop_spawned` before it exits (ADR 0050).
+    calls `rdlt_host::stop_spawned` before it exits (ADR 0050). A lost connector's process is not
+    given that grace: it is killed, and its end awaited, before the next call respawns it.
   - A connector whose binary serves another id, or another version than accepted, is refused.
 - **Supervision.**
   - A connector is lost when its transport fails, it misses heartbeats, or it exits. An exit loses
     it at once.
-  - The next call respawns it and handshakes again. The engine's retry of the attempt reaches the
-    new process and resumes from committed state.
+  - The next call kills its process, `SIGKILL` to the group at once, and waits for the process to
+    exit and for its standard error to close, which it does once every process holding it has
+    ended, one that left the group included: a sandbox's connector runs in a session of its own,
+    and ends with its launcher. Only then does it respawn the connector and handshake again, as a
+    call of the old process that its caller gave up on must not land after the new process's
+    calls: an open that bumps the epoch would fence the retry that opened after it. None is
+    started while a process holding that standard error runs: where they have not all ended 5 s
+    after the kill, the call fails with a transient `connector_lost`, which carries the
+    connector's last words, and the next call kills it and waits again. The thread that owns the
+    group reaps it without the lock that guards its signals, so neither that call nor a drop
+    waits on a reap the kernel holds.
+  - The engine's retry of the attempt reaches the new process and resumes from committed state.
   - A respawned destination must declare the capabilities it first declared.
 - **The simulation plays a connector's process.** `rdlt-host`'s `sim` feature gives `Local` a
   launch whose process is a script in the host's own process. The host checks, drains, witnesses,

@@ -1,3 +1,6 @@
+#[cfg(feature = "sim")]
+mod lost;
+
 use rdlt_connector::{ConnectorError, ConnectorErrorKind};
 
 use super::{Spawned, Words};

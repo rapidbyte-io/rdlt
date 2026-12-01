@@ -5,9 +5,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nix::sys::signal::{Signal, kill};
+use nix::sys::wait::{WaitPidFlag, WaitStatus};
 use nix::unistd::Pid;
 
-use super::{Ended, Leader, Owned, Terms};
+use super::{Ended, Leader, Leading, Owned, Terms};
 use crate::local::sandbox::Stops;
 
 /// A group stopped by `SIGTERM`, with `grace` to end.
@@ -73,8 +74,12 @@ fn a_leader_something_else_reaped_is_neither_signalled_nor_waited_for() {
     nix::sys::wait::waitpid(pid(&child), None).expect("it is reaped elsewhere");
     let mut owned = owned(child, Duration::ZERO);
     owned.held().stop();
+    // Nor is it killed, and nothing is left to tell its exit, before its thread sees it gone or
+    // after.
+    assert!(!owned.held().kill());
     // Its member lives: asked, the group would be watched for as long as one may.
     let ended = owned.ended(|_| false);
+    assert!(!owned.held().kill());
     // Its group's id may be another's by now: the member it held was sent nothing.
     let alive = kill(member, None).is_ok();
     kill(member, Signal::SIGKILL).ok();
@@ -137,7 +142,7 @@ fn a_stop_has_asked_every_member_to_end_before_it_returns() {
     // No thread owns the group: what reaches it, the stop itself sent.
     let owned = owned(child, Duration::from_secs(1000));
     owned.held().stop();
-    let terminated = nix::sys::wait::WaitStatus::Signaled(leader, Signal::SIGTERM, false);
+    let terminated = WaitStatus::Signaled(leader, Signal::SIGTERM, false);
     assert_eq!(nix::sys::wait::waitpid(leader, None), Ok(terminated));
     let until = std::time::Instant::now() + Duration::from_secs(20);
     while kill(member, None).is_ok() && std::time::Instant::now() < until {
@@ -150,6 +155,97 @@ fn a_stop_has_asked_every_member_to_end_before_it_returns() {
     // Reaped elsewhere since, the leader is sent nothing more, however often it is stopped.
     owned.held().stop();
     owned.discarded();
+}
+
+/// How `leader` ended, once it has, which it must within 20 s.
+fn waited(leader: Pid) -> Option<WaitStatus> {
+    let until = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        match nix::sys::wait::waitpid(leader, Some(WaitPidFlag::WNOHANG)) {
+            Ok(WaitStatus::StillAlive) if std::time::Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Ok(WaitStatus::StillAlive) | Err(_) => return None,
+            Ok(status) => return Some(status),
+        }
+    }
+}
+
+#[test]
+fn a_kill_has_killed_every_member_of_a_frozen_group_before_it_returns() {
+    let (child, member) = leading("exec sleep 1000");
+    let leader = pid(&child);
+    nix::sys::signal::killpg(leader, Signal::SIGSTOP).expect("the group is frozen");
+    // No thread owns the group, and its grace outlasts the test: what ends it, the kill sent.
+    let owned = owned(child, Duration::from_secs(1000));
+    let told = owned.held().kill();
+    let status = waited(leader);
+    let killed = gone(member);
+    kill(member, Signal::SIGKILL).ok();
+    // Reaped here since, the leader is sent nothing more, and nothing is left to tell its exit.
+    let reaped = !owned.held().kill();
+    owned.discarded();
+    assert!(told, "the leader was not left to be reaped");
+    let signalled = WaitStatus::Signaled(leader, Signal::SIGKILL, false);
+    assert_eq!(status, Some(signalled));
+    assert!(killed, "the member was not killed");
+    assert!(reaped, "a leader reaped elsewhere was left to be reaped");
+}
+
+#[test]
+fn a_stop_or_a_kill_made_while_the_leader_is_reaped_returns_at_once_and_sends_nothing() {
+    use std::os::unix::process::ExitStatusExt as _;
+    use std::sync::mpsc::channel;
+
+    let (child, _member) = leading("exec sleep 1000");
+    let leader = pid(&child);
+    let mut owned = owned(child, Duration::from_secs(1000));
+    let held = owned.held();
+    let (reaping, seen) = channel();
+    let (release, released) = channel::<()>();
+    let (reaped, finished) = channel();
+    // The thread that owns the group reaps the killed leader, which the kernel holds until the
+    // test lets it go, as it holds a process in uninterruptible sleep.
+    std::thread::spawn(move || {
+        let held = owned.held();
+        let state = held.state.lock();
+        let status = owned.reap(state, |child| {
+            reaping.send(()).ok();
+            released.recv().ok();
+            child.wait()
+        });
+        reaped.send(status).ok();
+    });
+    let reached = seen.recv_timeout(Duration::from_secs(20));
+    let (asked, answered) = channel();
+    std::thread::spawn({
+        let held = Arc::clone(&held);
+        move || {
+            held.stop();
+            asked.send(held.kill()).ok();
+        }
+    });
+    let answer = answered.recv_timeout(Duration::from_secs(5));
+    let marked = held
+        .state
+        .try_lock_for(Duration::from_secs(5))
+        .map(|state| (state.leader, state.stdin.is_some()));
+    release.send(()).ok();
+    let status = finished.recv_timeout(Duration::from_secs(20));
+    if status.is_err() {
+        // A reap that sent no kill waits on a leader still running: unreaped, it is killed here,
+        // so nothing is left.
+        kill(leader, Signal::SIGKILL).ok();
+    }
+    assert_eq!(reached, Ok(()), "the leader was never reaped");
+    // Neither waited on the reap, and the kill is told an exit is still to come.
+    assert_eq!(answer, Ok(true));
+    // Marked as being reaped, it was sent nothing: the stop left its input open.
+    assert_eq!(marked, Some((Leading::Reaping, true)));
+    let status = status.expect("the reap ends once let go");
+    assert_eq!(status.and_then(|status| status.signal()), Some(9));
+    // Reaped, it is sent nothing more, and no exit is left to tell.
+    assert!(!held.kill());
 }
 
 #[test]
@@ -206,7 +302,7 @@ fn a_connector_stopped_by_the_end_of_its_input_is_sent_no_signal_until_it_is_kil
     let owned = Owned::new(child, terms, None, Arc::default());
     owned.held().stop();
     // The leader ends as its input does, by itself: a signal would have ended it otherwise.
-    let exited = nix::sys::wait::WaitStatus::Exited(leader, 7);
+    let exited = WaitStatus::Exited(leader, 7);
     assert_eq!(nix::sys::wait::waitpid(leader, None), Ok(exited));
     // And its member was sent nothing.
     std::thread::sleep(Duration::from_millis(100));

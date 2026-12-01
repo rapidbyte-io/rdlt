@@ -488,6 +488,81 @@ async fn a_stop_waits_for_a_connector_still_launching_and_kills_it_as_it_starts(
     assert_eq!(left, Vec::<u32>::new(), "a connector outlived the stop");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_frozen_connector_its_host_kills_is_reaped_before_the_kill_returns() {
+    use std::os::unix::process::ExitStatusExt as _;
+
+    use nix::sys::signal::{Signal, killpg};
+    use nix::unistd::Pid;
+
+    let directory = tempfile::tempdir().expect("a temporary directory");
+    let mut launch = sleeper(directory.path());
+    // Its grace outlasts the test: only a kill ends it in time.
+    launch.grace = Duration::from_secs(300);
+    let (told, started) = std::sync::mpsc::channel();
+    launch.told = Some(super::Told::new(move |pid| {
+        told.send(pid).ok();
+    }));
+    let process =
+        Process::spawn_by(&launch, socket(), Redactions::new(), &Steps::TAKEN).expect("it starts");
+    let pid = started
+        .try_recv()
+        .expect("its process id is told as it starts");
+    let leader = Pid::from_raw(i32::try_from(pid).expect("a process id"));
+    killpg(leader, Signal::SIGSTOP).expect("its group is frozen");
+    let killing = tokio::time::timeout(Duration::from_secs(20), process.kill());
+    let ended = killing.await.expect("bounded");
+    let exit = process.exit.get();
+    // Reaped, it is no child of this process.
+    let reaped = waitpid(leader, Some(WaitPidFlag::WNOHANG));
+    drop(process);
+    let stopping = tokio::task::spawn_blocking(|| super::stop_spawned(Duration::from_secs(20)));
+    assert_eq!(stopping.await.expect("it returns"), Ok(()));
+    assert!(ended, "the frozen connector did not end once killed");
+    assert_eq!(exit.and_then(|exit| exit.signal()), Some(9), "{exit:?}");
+    assert_eq!(reaped, Err(Errno::ECHILD));
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_killed_connector_is_waited_for_until_no_process_holds_its_standard_error() {
+    let directory = tempfile::tempdir().expect("a temporary directory");
+    let (started, done) = (
+        directory.path().join("started"),
+        directory.path().join("done"),
+    );
+    // A process in a session of its own, which the group's kill does not reach, as a sandbox's
+    // connector is, holds the connector's standard error a second past the kill.
+    let body = format!(
+        "setsid sh -c 'touch \"{}\"; sleep 1; touch \"{}\"' &\nexec sleep 300",
+        started.display(),
+        done.display()
+    );
+    let mut launch = script(directory.path(), &body);
+    launch.grace = Duration::from_secs(300);
+    let process =
+        Process::spawn_by(&launch, socket(), Redactions::new(), &Steps::TAKEN).expect("it starts");
+    for _ in 0..2000 {
+        if started.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let escaped = started.exists();
+    let killing = tokio::time::timeout(Duration::from_secs(20), process.kill());
+    let ended = killing.await.expect("bounded");
+    let outlived = done.exists();
+    drop(process);
+    let stopping = tokio::task::spawn_blocking(|| super::stop_spawned(Duration::from_secs(20)));
+    assert_eq!(stopping.await.expect("it returns"), Ok(()));
+    assert!(escaped, "the process in a session of its own never started");
+    assert!(ended, "the connector did not end once killed");
+    assert!(
+        outlived,
+        "the kill returned while a process still held the connector's standard error"
+    );
+}
+
 #[test]
 fn a_launch_whose_runtime_has_shut_down_is_refused_not_raised() {
     let directory = tempfile::tempdir().expect("a temporary directory");
@@ -656,7 +731,7 @@ async fn a_played_connector_is_given_checked_drained_stopped_and_killed_as_a_spa
     let hidden = words.stderr.contains("***") && !words.stderr.contains("hunter2-canary");
     assert!(hidden, "{words}");
     // A kill cancels what it was given, and its socket's end, after it, lands it.
-    let killed = playing.killed.clone().expect("a kill may kill it");
+    let killed = playing.killed.clone();
     kills.kill();
     assert!(killed.is_cancelled());
     drop(script.socket);
@@ -668,6 +743,64 @@ async fn a_played_connector_is_given_checked_drained_stopped_and_killed_as_a_spa
     assert!(!playing.stopped.is_cancelled());
     drop(process);
     assert!(playing.stopped.is_cancelled());
+}
+
+#[cfg(feature = "sim")]
+#[tokio::test(start_paused = true)]
+async fn a_played_connector_its_host_kills_is_killed_alone_and_waited_for_until_it_ends() {
+    use std::os::unix::process::ExitStatusExt as _;
+
+    use tokio::io::AsyncReadExt as _;
+
+    let directory = tempfile::tempdir().expect("a temporary directory");
+    let mut launch = sleeper(directory.path());
+    let kills = crate::Kills::new();
+    launch.kills = Some(kills.clone());
+    let (play, script) = played_once();
+    let (mut host, process) = Process::played(&launch, &play, Redactions::new()).expect("it plays");
+    let playing = script.given.lock().take().expect("it was played");
+    // What another process started with the same kills ends at.
+    let others = kills.next();
+    // Its script exits at its kill, and its standard error, held as a process of its group the
+    // kill does not reach would hold it, closes a second later.
+    let (exited, says) = (Arc::clone(&script.exited), script.says);
+    let ending = tokio::spawn(async move {
+        playing.killed.cancelled().await;
+        exited.set(std::process::ExitStatus::from_raw(9));
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        drop(says);
+    });
+    let began = tokio::time::Instant::now();
+    assert!(process.kill().await, "it did not end once killed");
+    assert_eq!(began.elapsed(), Duration::from_secs(1));
+    ending.await.expect("its script ends");
+    // Ended, it is waited for no longer.
+    let began = tokio::time::Instant::now();
+    assert!(process.kill().await);
+    assert_eq!(began.elapsed(), Duration::ZERO);
+    // It alone was killed: no other process was, and no kill of the kills was made or landed.
+    assert!(!others.is_cancelled());
+    assert_eq!(kills.count(), 0);
+    drop(script.socket);
+    let mut read = [0; 8];
+    let ended = tokio::time::timeout(Duration::from_secs(5), host.read(&mut read)).await;
+    assert_eq!(ended.expect("its socket ends").expect("it reads"), 0);
+    assert_eq!(kills.landed(), 0);
+}
+
+#[cfg(feature = "sim")]
+#[tokio::test(start_paused = true)]
+async fn a_played_connector_that_goes_on_once_killed_is_waited_for_as_long_as_a_kill_takes() {
+    let directory = tempfile::tempdir().expect("a temporary directory");
+    let launch = sleeper(directory.path());
+    let (play, script) = played_once();
+    let (_host, process) = Process::played(&launch, &play, Redactions::new()).expect("it plays");
+    let playing = script.given.lock().take().expect("it was played");
+    // Its script never ends.
+    let began = tokio::time::Instant::now();
+    assert!(!process.kill().await, "it ended");
+    assert!(playing.killed.is_cancelled());
+    assert_eq!(began.elapsed(), super::group::EMPTYING);
 }
 
 #[cfg(feature = "sim")]

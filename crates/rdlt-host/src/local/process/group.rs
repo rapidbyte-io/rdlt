@@ -3,9 +3,10 @@
 //! A group's id is its leader's process id, and belongs to no other process while the leader
 //! is this process's unreaped child. So the group is signalled only while its leader is seen
 //! to be that, under a lock the thread that reaps it takes too; the thread sees the leader exit
-//! without reaping it, kills the group while the id is still its own, and only then reaps.
-//! Once the leader is reaped the group is never signalled again: it is only asked whether a
-//! living member is left.
+//! without reaping it, kills the group while the id is still its own, and marks the leader as
+//! being reaped before it reaps without the lock. From then on the group is never signalled
+//! again, and nothing that would signal it waits on the reap: it is only asked whether a living
+//! member is left.
 
 mod interrupts;
 mod members;
@@ -41,9 +42,10 @@ const WATCH: Duration = Duration::from_millis(5);
 /// of every process there is.
 const MEMBERS: Duration = Duration::from_millis(25);
 
-/// How long a group killed with `SIGKILL` has to be seen empty before its members are
-/// reported as remaining: a process killed so ends at once, unless the kernel holds it.
-const EMPTYING: Duration = Duration::from_secs(5);
+/// How long a connector killed with `SIGKILL` has to end, its leader to be reaped or its group
+/// to be seen empty, before it is taken to remain: a process killed so ends at once, unless the
+/// kernel holds it.
+pub(super) const EMPTYING: Duration = Duration::from_secs(5);
 
 /// Starts the thread that owns a group.
 pub(super) type Threaded = fn(
@@ -59,8 +61,8 @@ pub(super) struct Held {
 
 /// A group as those that signal it see it.
 struct State {
-    /// The group's leader, while it is this process's unreaped child for all that is known.
-    leader: Option<Pid>,
+    /// The group's leader.
+    leader: Leading,
     /// The leader's standard input, whose end asks a connector to stop.
     stdin: Option<ChildStdin>,
     /// How the connector is asked to stop.
@@ -79,7 +81,7 @@ impl Held {
     /// The thread that owns the group kills it once its grace has passed.
     pub(super) fn stop(&self) {
         let mut state = self.state.lock();
-        let Some(leader) = state.leader else {
+        let Leading::Child(leader) = state.leader else {
             return;
         };
         // A leader that exited and is unreaped still names its group: its members are asked.
@@ -93,10 +95,39 @@ impl Held {
         state.killing = Instant::now().checked_add(state.grace);
     }
 
-    /// Has the thread that owns the group kill it now, whatever is left of its grace.
-    pub(super) fn kill(&self) {
-        self.state.lock().killing = Some(Instant::now());
+    /// Kills the group now, whatever is left of its grace: `SIGKILL` to every member, sent before
+    /// it returns while its leader is seen to be this process's unreaped child; whether the thread
+    /// that owns the group is yet to tell the leader's exit.
+    pub(super) fn kill(&self) -> bool {
+        let mut state = self.state.lock();
+        state.killing = Some(Instant::now());
+        match state.leader {
+            Leading::Child(leader) => {
+                // Reaped elsewhere, its id may be another's: it is sent nothing, and has no exit
+                // to tell.
+                if Leader::of(&asked(leader)) == Leader::Lost {
+                    return false;
+                }
+                signal(leader, Signal::KILL);
+                true
+            }
+            // Killed already, and told once its thread has reaped it.
+            Leading::Reaping => true,
+            Leading::Gone => false,
+        }
     }
+}
+
+/// A group's leader as those that signal it see it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Leading {
+    /// This process's unreaped child for all that is known: its id, and its group's, are its own.
+    Child(Pid),
+    /// Killed with its group, and being reaped by the thread that owns the group, which tells its
+    /// exit once it is: nothing signals it, as its id is another's once it is reaped.
+    Reaping,
+    /// Reaped, here or elsewhere: its id may be another's.
+    Gone,
 }
 
 /// How a group is stopped: how its connector is asked, and how long it then has to end.
@@ -227,7 +258,7 @@ impl Owned {
         exit: Arc<Ended<ExitStatus>>,
     ) -> Self {
         let state = State {
-            leader: Some(Pid::from_child(&child)),
+            leader: Leading::Child(Pid::from_child(&child)),
             stdin: child.stdin.take(),
             stops: terms.stops,
             grace: terms.grace,
@@ -256,7 +287,7 @@ impl Owned {
         let held = self.held();
         let state = held.state.lock();
         if Leader::of(&asked(group)) != Leader::Lost {
-            reap(&mut self.child, group, state);
+            self.reap(state, Child::wait);
         }
     }
 
@@ -273,17 +304,14 @@ impl Owned {
                 Leader::Exited => true,
                 // Its id may be another's by now: nothing is signalled, and nothing waited for.
                 Leader::Lost => {
-                    state.leader = None;
+                    state.leader = Leading::Gone;
                     drop(state);
                     tracing::error!(group = self.child.id(), "a connector was reaped elsewhere");
                     return (None, emptied(group));
                 }
             };
             if due {
-                let status = reap(&mut self.child, group, state);
-                if let Some(status) = status {
-                    self.exit.set(status);
-                }
+                let status = self.reap(state, Child::wait);
                 return (status, emptied(group));
             }
             drop(state);
@@ -300,20 +328,31 @@ impl Owned {
                 .killing
                 .is_some_and(|killing| Instant::now() >= killing)
     }
-}
 
-/// Kills `group` and its leader `child`, and reaps `child`, which was just seen to be this
-/// process's unreaped child: the group's id is still its own, exited or not, and from here on,
-/// as `state` then says, nobody's to signal.
-///
-/// The leader's input is left open until the group's handle is dropped: a sandbox's connector
-/// outlives its launcher for a moment, and would read the input's end as a stop and end as a
-/// stopped connector does, where a kill must give it no such chance.
-fn reap(child: &mut Child, group: Pid, mut state: MutexGuard<'_, State>) -> Option<ExitStatus> {
-    signal(group, Signal::KILL);
-    let status = child.wait().ok();
-    state.leader = None;
-    status
+    /// Kills the group and its leader, which `state` was just seen to show is this process's
+    /// unreaped child, exited or not, then reaps the leader by `wait` and tells its exit.
+    ///
+    /// The lock is released for the reap, which the kernel may hold a while: from the kill on,
+    /// as `state` then says, nobody's to signal, and a kill or a stop meanwhile returns at once.
+    ///
+    /// The leader's input is left open until the group's handle is dropped: a sandbox's connector
+    /// outlives its launcher for a moment, and would read the input's end as a stop and end as a
+    /// stopped connector does, where a kill must give it no such chance.
+    fn reap(
+        &mut self,
+        mut state: MutexGuard<'_, State>,
+        wait: impl FnOnce(&mut Child) -> std::io::Result<ExitStatus>,
+    ) -> Option<ExitStatus> {
+        signal(Pid::from_child(&self.child), Signal::KILL);
+        state.leader = Leading::Reaping;
+        drop(state);
+        let status = wait(&mut self.child).ok();
+        self.held.state.lock().leader = Leading::Gone;
+        if let Some(status) = status {
+            self.exit.set(status);
+        }
+        status
+    }
 }
 
 /// Sends `signal` to the group `leader` was started to lead, and to `leader` itself, which

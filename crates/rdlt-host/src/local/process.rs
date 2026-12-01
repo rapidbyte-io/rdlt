@@ -114,9 +114,9 @@ impl fmt::Debug for Told {
 
 /// A running connector's process, which dropping stops, with every process of its group.
 pub(crate) struct Process {
-    /// What stops the process.
+    /// What stops the process, and what kills it.
     owner: Owner,
-    /// What the kill that kills it cancels, when one may.
+    /// What the next kill of its launch's [`Kills`] cancels, where one may kill it.
     killed: Option<CancellationToken>,
     /// The process's exit, once it has exited and is reaped.
     exit: Arc<Ended<ExitStatus>>,
@@ -130,13 +130,16 @@ pub(crate) struct Process {
     _lease: Arc<Lease>,
 }
 
-/// What stops a connector's process.
+/// What stops a connector's process, and what kills it.
 enum Owner {
     /// Its group, which the thread that reaps its leader owns.
     Group(Arc<group::Held>),
-    /// What a played process's script ends at, as a spawned one ends at its stop.
+    /// What a played process's script ends at, as a spawned one ends at its stop and its kill.
     #[cfg(feature = "sim")]
-    Played(CancellationToken),
+    Played {
+        stopped: CancellationToken,
+        killed: CancellationToken,
+    },
 }
 
 impl Drop for Process {
@@ -146,7 +149,7 @@ impl Drop for Process {
         match &self.owner {
             Owner::Group(held) => held.stop(),
             #[cfg(feature = "sim")]
-            Owner::Played(stopped) => stopped.cancel(),
+            Owner::Played { stopped, .. } => stopped.cancel(),
         }
     }
 }
@@ -296,6 +299,31 @@ impl Process {
             _ => Box::new(host) as Box<dyn crate::network::Stream>,
         };
         Ok((host, process))
+    }
+
+    /// Kills the process now, with every process of its group, and waits, [`group::EMPTYING`] at
+    /// most, for it to exit and for its standard error to close: whether both did, at once for
+    /// one that had ended.
+    ///
+    /// Standard error closes once every process holding it has ended, those the group's kill
+    /// does not reach among them, as a sandbox's connector in a session of its own.
+    pub(crate) async fn kill(&self) -> bool {
+        let told = match &self.owner {
+            Owner::Group(held) => held.kill(),
+            #[cfg(feature = "sim")]
+            Owner::Played { killed, .. } => {
+                killed.cancel();
+                true
+            }
+        };
+        let ended = async {
+            // A leader reaped already, or elsewhere, has no exit left to tell.
+            if told {
+                self.exit.wait().await;
+            }
+            self.stderr_closed.wait().await;
+        };
+        tokio::time::timeout(group::EMPTYING, ended).await.is_ok()
     }
 
     /// What the connector left on its standard error, and how it exited, once it has: waits

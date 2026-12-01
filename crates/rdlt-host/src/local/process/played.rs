@@ -25,8 +25,9 @@ pub struct Playing {
     pub args: Vec<OsString>,
     /// Cancelled when the host asks the connector to stop, as a spawned one's input ending asks.
     pub stopped: CancellationToken,
-    /// Cancelled when a kill kills it, where one may.
-    pub killed: Option<CancellationToken>,
+    /// Cancelled when the process is killed, as `SIGKILL` kills a spawned one: by its host, which
+    /// kills it alone, or by a kill of the [`Kills`] it was started with.
+    pub killed: CancellationToken,
 }
 
 /// What a played connector's process gives the host, as a spawned one's gives it.
@@ -80,12 +81,17 @@ impl Process {
     ) -> Result<Launched, Unspawned> {
         command::checked(launch)?;
         let killed = launch.kills.as_ref().map(Kills::next);
+        // A kill of every process cancels this one's own token; the host's kill of this one
+        // alone cancels no other's, and its socket's end lands no kill of the launch's.
+        let killing = killed
+            .as_ref()
+            .map_or_else(CancellationToken::new, CancellationToken::child_token);
         let stopped = CancellationToken::new();
         let playing = Playing {
             id: launch.id.clone(),
             args: command::arguments(launch),
             stopped: stopped.clone(),
-            killed: killed.clone(),
+            killed: killing.clone(),
         };
         let Played {
             id,
@@ -104,7 +110,10 @@ impl Process {
             _ => socket,
         };
         let process = Self {
-            owner: Owner::Played(stopped),
+            owner: Owner::Played {
+                stopped,
+                killed: killing,
+            },
             killed,
             exit,
             stderr_closed,
