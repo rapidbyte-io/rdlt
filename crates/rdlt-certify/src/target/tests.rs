@@ -12,18 +12,23 @@ use super::{BARRIER_FLOOR, KILL_FLOOR, Target};
 #[test]
 fn s_barrier_reads_a_frame_at_a_time_and_every_other_source_clause_as_the_engine_reads() {
     let served = || Target::served(Served::new());
+    assert_eq!(served().connections().read_window, ReadWindow::Growing);
     let given = Options {
         heartbeat: Duration::from_secs(1),
         ..Options::default()
+    };
+    let fixed = Options {
+        read_window: ReadWindow::Fixed,
+        ..given
     };
     // Options of a certifier's own set every clause's credit but `S-BARRIER`'s and the kill
     // clauses', which stays as the certification grants it.
     for (target, options) in [
         (served(), Options::default()),
         (served().options(given), given),
+        (served().options(fixed), fixed),
     ] {
         assert_eq!(target.connections(), options);
-        assert_eq!(target.connections().read_window, ReadWindow::Growing);
         let barriers = target.barriers_read();
         assert_eq!(barriers.heartbeat, options.heartbeat);
         let barriers = (barriers.read_floor, barriers.read_window);
