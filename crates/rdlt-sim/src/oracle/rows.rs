@@ -58,8 +58,9 @@ pub(super) fn groups(
 }
 
 /// The rows a stream that does not merge loaded by `phase`, each as often as its table holds it:
-/// each phase's that it reads in full, as often as its full reads completed, and the rows each
-/// phase that it reads incrementally seals, once; none before a reset with its tables.
+/// each phase's that it reads in full, as often as its full reads completed and once more for a
+/// full read an incremental one ended ([`taken_on`]), and the rows each phase that it reads
+/// incrementally seals, once; none before a reset with its tables.
 ///
 /// Where the phase `stopped` short, a full read may be in progress, and a replaced table may still
 /// hold an earlier phase's rows.
@@ -87,7 +88,8 @@ fn loaded(
             loaded.extend(rows);
             continue;
         }
-        let copies = completions(world, &stream.name, done) + usize::from(stopped && done == phase);
+        let unfinished = taken_on(world, (stream, relaxed), done, stopped && done == phase);
+        let copies = completions(world, &stream.name, done) + usize::from(unfinished);
         assert!(
             copies > 0 || done < phase,
             "seed {seed}: stream {} never completed",
@@ -154,7 +156,9 @@ fn rewritten(
 ///
 /// A stream a reset raced the runs of in the phase, as an operator left it (`relaxed`), may
 /// complete one read more: a run it raced reads it in full again once the reset ends the read it
-/// had completed.
+/// had completed. One an operator read incrementally part way through the phase completes no read
+/// after, so it completes as many as its pipeline's runs succeeded by then at least, unless a
+/// refusal had it read in full again.
 pub(super) fn check_completed(
     world: &World,
     (started, succeeded, relaxed): (&[Vec<u64>], &[Vec<u64>], &[Relaxed]),
@@ -170,12 +174,20 @@ pub(super) fn check_completed(
         let completed = completions(world, &stream.name, phase);
         let pipeline = index % pipelines;
         let (runs, finished) = (started[phase][pipeline], succeeded[phase][pipeline]);
-        let least = if settled { finished } else { 0 };
+        let incremental = relaxed[index]
+            .incremental
+            .filter(|incremental| incremental.switch.phase == phase && !incremental.refused);
+        let least = if settled {
+            incremental.map_or(finished, |incremental| incremental.succeeded)
+        } else {
+            0
+        };
         let most = runs + u64::from(relaxed[index].raced == Some(phase));
         assert!(
             u64::try_from(completed).is_ok_and(|completed| (least..=most).contains(&completed)),
             "seed {seed}: stream {} ({:?}) completed {completed} full reads in phase {phase}, \
-             though its pipeline started {runs} runs there, {finished} of which succeeded",
+             not {least} to {most}: its pipeline started {runs} runs there, {finished} of which \
+             succeeded",
             stream.name,
             stream.write,
         );
@@ -231,7 +243,13 @@ pub(super) fn landed(
     if stream.reads[phase] == ReadMode::Full {
         let completed = before.map_or(0, |landed| landed.completed[index]);
         let copies = completions(world, &stream.name, phase).saturating_sub(completed);
-        let unfinished = taken_on(world, (stream, relaxed), phase, stopped);
+        // A full read an incremental read ended before `before` landed there.
+        let earlier = before.is_some_and(|landed| landed.relaxed[index].incremental.is_some());
+        let unfinished = if earlier {
+            stopped
+        } else {
+            taken_on(world, (stream, relaxed), phase, stopped)
+        };
         let left = left_anew(world, (index, relaxed), phase, before);
         let copies = copies + usize::from(unfinished) + usize::from(left);
         return std::iter::repeat_n(stream.all_rows(phase), copies)

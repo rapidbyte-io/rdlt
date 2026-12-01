@@ -102,6 +102,7 @@ fn a_replace_read_incrementally_part_way_is_refused_until_it_is_read_in_full_aga
                 epoch: Epoch(1),
                 completed: 0,
             },
+            succeeded: 0,
             refused,
         }),
         ..Relaxed::default()

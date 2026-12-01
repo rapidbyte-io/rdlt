@@ -306,6 +306,91 @@ fn a_read_left_part_way_the_other_way_lands_beside_the_reads_only_where_the_runs
 }
 
 #[test]
+fn a_full_read_an_incremental_read_took_on_lands_once_in_all() {
+    let seed = Seed::new(0);
+    let (registered, index) = read_in_full("taken-on", WriteMode::Append);
+    let world = registered.world();
+    let stream = &world.workload.streams[index];
+    let pipeline = PipelineId::parse(PIPELINES[index % world.workload.pipelines]).unwrap();
+    for (phase, generation) in [(0, 1), (1, 2)] {
+        let completed = (GenerationId(generation), Epoch(1));
+        complete_by(world, &pipeline, (&stream.name, phase), completed);
+    }
+    // Read incrementally from the second phase's second session on, after a read completed there.
+    let taken_on = Relaxed {
+        incremental: Some(Incremental {
+            switch: Switch {
+                phase: 1,
+                epoch: Epoch(2),
+                completed: 1,
+            },
+            succeeded: 1,
+            refused: false,
+        }),
+        ..Relaxed::default()
+    };
+    let held = groups(world, (stream, taken_on), 1, false, seed);
+    assert_eq!(counted(&held), copies(stream, &[(0, 1), (1, 2)]));
+    // A commit of the switch's session on its way completed the read it found left.
+    complete_by(
+        world,
+        &pipeline,
+        (&stream.name, 1),
+        (GenerationId(3), Epoch(2)),
+    );
+    let held = groups(world, (stream, taken_on), 1, false, seed);
+    assert_eq!(counted(&held), copies(stream, &[(0, 1), (1, 2)]));
+}
+
+#[test]
+fn a_stream_read_incrementally_part_way_completes_a_read_for_each_run_that_succeeded_before() {
+    let (registered, index) = (0..)
+        .find_map(|seed| {
+            let name = format!("taken-on-settled-{seed}");
+            let registered = World::register(&name, &mut SplitMix64::new(seed));
+            let workload = &registered.world().workload;
+            let settled = !(workload.features.faults || workload.features.disruptions);
+            let appended = workload.streams.iter().position(|stream| {
+                stream.reads[PHASES - 1] == ReadMode::Full && stream.write == WriteMode::Append
+            })?;
+            settled.then_some((registered, appended))
+        })
+        .expect("some settled seed appends a stream read in full in its last phase");
+    let world = registered.world();
+    let pipelines = world.workload.pipelines;
+    let pipeline = PipelineId::parse(PIPELINES[index % pipelines]).unwrap();
+    let name = world.workload.streams[index].name.clone();
+    complete(world, &pipeline, (&name, 1), GenerationId(1));
+    let seed = Seed::new(0);
+    let mut started = vec![vec![0; pipelines]; PHASES];
+    started[1][index % pipelines] = 3;
+    let mut succeeded = vec![vec![0; pipelines]; PHASES];
+    succeeded[1][index % pipelines] = 3;
+    let taken_on = |succeeded| Incremental {
+        switch: Switch {
+            phase: 1,
+            epoch: Epoch(1),
+            completed: 1,
+        },
+        succeeded,
+        refused: false,
+    };
+    // Three runs succeeded, the last two reading it incrementally: one completed read is all.
+    let mut relaxed = vec![Relaxed::default(); world.workload.streams.len()];
+    relaxed[index].incremental = Some(taken_on(1));
+    check_completed(world, (&started, &succeeded, &relaxed), 1, seed);
+    // Two succeeded before the switch, one of which completed no read.
+    relaxed[index].incremental = Some(taken_on(2));
+    let checked =
+        AssertUnwindSafe(|| check_completed(world, (&started, &succeeded, &relaxed), 1, seed));
+    let caught = std::panic::catch_unwind(checked);
+    assert!(
+        caught.is_err(),
+        "a run that succeeded without its full read passed"
+    );
+}
+
+#[test]
 fn a_replace_read_in_full_again_once_refused_lands_as_its_reads_completed() {
     let (registered, index) = read_in_full("read-again", WriteMode::Replace);
     let world = registered.world();
@@ -325,6 +410,7 @@ fn a_replace_read_in_full_again_once_refused_lands_as_its_reads_completed() {
                 epoch: Epoch(2),
                 completed: 1,
             },
+            succeeded: 0,
             refused,
         }),
         ..Relaxed::default()

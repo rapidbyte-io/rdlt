@@ -503,9 +503,11 @@ fn offset_column(world: &World, stream: &StreamName) -> &'static str {
     found.map_or("offset", |found| found.reshaping.offset())
 }
 
-/// Whether `world`'s stream `stream` is read incrementally in the phase its source serves.
+/// Whether `world`'s stream `stream` is read incrementally in the phase its source serves: as
+/// its workload draws it, or as an operator reads it part way.
 fn incremental(world: &World, stream: &StreamName) -> bool {
     let streams = &world.workload.streams;
     let found = streams.iter().find(|found| found.name == stream.name());
     found.is_some_and(|found| found.reads[world.phase()] == ReadMode::Incremental)
+        || world.read_part_way(stream.name())
 }

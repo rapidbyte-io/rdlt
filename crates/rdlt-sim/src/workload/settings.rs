@@ -72,8 +72,12 @@ pub struct Rewritten {
 /// from then on in the phase, and no later, unless a refusal had it read in full again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Incremental {
-    /// Where it was read so.
+    /// Where it was read so: where the full read it found left part way filled the stream's table,
+    /// the incremental read took it on from its positions and ended it with its first commit.
     pub switch: Switch,
+    /// The runs of its pipeline that had succeeded in the phase then, each having read it in full
+    /// to its end.
+    pub succeeded: u64,
     /// Whether the incremental read was refused `cursor_missing`, as the full read it found left
     /// fills a generation, and the operator read the stream in full again, as the refusal asks,
     /// which resumes that read.

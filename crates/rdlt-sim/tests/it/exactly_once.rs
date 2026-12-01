@@ -208,18 +208,21 @@ fn a_seed_whose_stream_is_reset_as_cursor_missing_says_passes() {
 
 /// Seeds whose stream is switched while a full read its runs began is left part way, each with the
 /// way it is switched: written anew, appended, then replaced, and replaced, then appended; and read
-/// incrementally, replaced.
+/// incrementally, replaced, appended and merged.
 ///
 /// Each was confirmed to fail with a rule of ADR 0004 undone: written anew, that a full read
 /// resumes a read left part way only where it fills the same place; read incrementally, that a read
-/// that is not full is refused a full read filling a generation. A seed kept in its stead must be
-/// confirmed so. Seed 366 has neither faults nor disruptions, so it holds the checks only such
-/// seeds make.
-const SWITCHED: [(u64, Reach); 4] = [
+/// that is not full is refused a full read filling a generation, and takes on one that filled the
+/// table and ends it. A seed kept in its stead must be confirmed so. Seeds 366 and 3 344 have
+/// neither faults nor disruptions, so they hold the checks only such seeds make.
+const SWITCHED: [(u64, Reach); 7] = [
     (364, Reach::AppendedThenReplaced),
     (2, Reach::ReplacedThenAppended),
     (12, Reach::ReplacedThenIncremental),
     (366, Reach::ReplacedThenIncremental),
+    (322, Reach::AppendedThenIncremental),
+    (3_344, Reach::AppendedThenIncremental),
+    (2_882, Reach::MergedThenIncremental),
 ];
 
 /// Seeds whose stream is switched part way pass, so no way drops out of the simulation unseen.

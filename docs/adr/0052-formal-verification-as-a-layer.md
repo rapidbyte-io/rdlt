@@ -282,10 +282,11 @@ A formal layer is added to the layers of its class, never in place of one.
   partitions, or swaps them at every place, while runs follow it, through the seeds' faults, and
   checks named for the invariants hold its runs. `no_partition_lost_or_doubled` holds, in the
   engine's process, that no run reads a partition twice at once. Beside it, in every placement,
-  unless a reset races the runs, the destination holds that no row of an incremental stream lands
-  below where it held the partition, and the contents check holds that every row lands once.
-  `plans_follow_the_source` holds, in the engine's process on the single thread, that a read whose
-  partition a later plan dropped sends no more than its partition's channel holds and one in flight.
+  unless a reset races the runs, the destination holds that no row of a stream read incrementally,
+  as drawn or part way, lands below where it held the partition, and the contents check holds that
+  every row lands once. `plans_follow_the_source` holds, in the engine's process on the single
+  thread, that a read whose partition a later plan dropped sends no more than its partition's
+  channel holds and one in flight.
   Its other half, that a partition named comes to be read, holds inside a following run as `stalls`
   holds it, in a run with neither faults nor disruptions, in the engine's process on the single
   thread, that succeeded in one attempt: no partition of a followed stream its source names waits
@@ -345,9 +346,9 @@ A formal layer is added to the layers of its class, never in place of one.
   three rows TLC checks every state, 502 of them, in about a second. `just quint` tests it and
   simulates 2,000 runs of 40 steps. The simulation changes a stream's modes between phases, each of
   which ends with no full read in progress, and within a phase once a run has left a full read part
-  way (ADR 0024): it writes the stream the other way, appended or replaced, and reads a stream it
-  replaces incrementally, which is refused while the cycle fills a generation and changes no
-  table; the engine's tests in `tests/it/cycles.rs` hold each case on the memory destination:
+  way (ADR 0024): it writes the stream the other way, appended or replaced, and reads it
+  incrementally, which ends a cycle that filled the table and is refused one that fills a
+  generation; the engine's tests in `tests/it/cycles.rs` hold each case on the memory destination:
   a full read resuming or beginning anew for each pair of write modes, history among them, an
   incremental read and a change read resuming a cycle that filled the table and ending it, their
   refusal of a replace cycle with no table changed and its two remedies, a cycle of two partitions,

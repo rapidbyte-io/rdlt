@@ -124,6 +124,10 @@ pub struct World {
     /// The streams a reset is clearing while runs race it, whose committed positions move back:
     /// a row may land below where its partition was held.
     pub(crate) reset: Mutex<BTreeSet<String>>,
+    /// The streams an operator reads incrementally part way through a phase their workload reads
+    /// in full, by name, each with that phase: their reads take a full read that filled the table
+    /// on from its positions, and are refused one that fills a generation.
+    incremental: Mutex<BTreeMap<String, usize>>,
     /// What the source remembers of the reports it may hear, and what it heard.
     pub(crate) reports: Reports,
     /// How many rows of each followed partition have arrived, by stream and partition index,
@@ -230,6 +234,7 @@ impl World {
             acknowledged: Mutex::default(),
             served: Mutex::default(),
             reset: Mutex::default(),
+            incremental: Mutex::default(),
             reports: Reports::default(),
             produced: Mutex::new(None),
             arrived: Notify::new(),
@@ -300,6 +305,7 @@ impl World {
             acknowledged: Mutex::default(),
             served: Mutex::default(),
             reset: Mutex::default(),
+            incremental: Mutex::default(),
             reports: Reports::default(),
             produced: Mutex::new(None),
             arrived: Notify::new(),
@@ -390,6 +396,23 @@ impl World {
     /// Turns fault injection on or off.
     pub fn set_faulty(&self, faulty: bool) {
         self.faulty.store(faulty, Ordering::SeqCst);
+    }
+
+    /// Notes that an operator reads `stream` incrementally from now on in `phase`, which the
+    /// workload reads it in full in.
+    pub(crate) fn read_incrementally(&self, stream: &str, phase: usize) {
+        self.incremental.lock().insert(stream.to_owned(), phase);
+    }
+
+    /// Notes that an operator reads `stream` in full again, as the workload does.
+    pub(crate) fn read_in_full(&self, stream: &str) {
+        self.incremental.lock().remove(stream);
+    }
+
+    /// Whether an operator reads `stream` incrementally part way through the phase the source
+    /// serves.
+    pub(crate) fn read_part_way(&self, stream: &str) -> bool {
+        self.incremental.lock().get(stream) == Some(&self.phase())
     }
 
     /// Records that a run reached `reach`.

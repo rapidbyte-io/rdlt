@@ -73,11 +73,19 @@ pub enum Reach {
     /// was left part way, with rows of it landed in a generation not swapped in, which refused the
     /// incremental read until it was read in full again, and its phase was checked exactly.
     ReplacedThenIncremental,
+    /// A stream appended from full reads was read incrementally while a full read its runs began
+    /// was left part way, with rows of it landed, which the incremental read took on and ended,
+    /// and its phase was checked exactly.
+    AppendedThenIncremental,
+    /// A stream merged from full reads was read incrementally while a full read its runs began
+    /// was left part way, with rows of it landed, which the incremental read took on and ended,
+    /// and its phase was checked exactly.
+    MergedThenIncremental,
 }
 
 impl Reach {
     /// Every path, in the order a timing line names them.
-    const ALL: [Self; 27] = [
+    const ALL: [Self; 29] = [
         Self::ConnectorStopped,
         Self::LinkCut,
         Self::Crashed,
@@ -105,6 +113,8 @@ impl Reach {
         Self::AppendedThenReplaced,
         Self::ReplacedThenAppended,
         Self::ReplacedThenIncremental,
+        Self::AppendedThenIncremental,
+        Self::MergedThenIncremental,
     ];
 
     fn bit(self) -> u32 {

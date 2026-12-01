@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -912,11 +913,9 @@ fn cursor_commit(next: u64) -> CommitMeta {
     }
 }
 
-#[test]
-fn a_row_of_an_incremental_stream_published_below_where_its_partition_was_held_is_a_violation() {
-    let registered = incremental_world("below");
-    let world = registered.world();
-    let pipeline = PipelineId::parse("sim").unwrap();
+/// A store of `world` that names stream `s0`'s table, where `pipeline` held partition `p0` at 5
+/// before a commit moved it to 8; and the positions it held.
+fn held_at_five(world: &World, pipeline: &PipelineId) -> (Store, BTreeMap<(String, String), u64>) {
     let path = TablePath::new(["s0"]).unwrap();
     let mut names = NameMap::default();
     for column in ["partition", "offset"] {
@@ -935,23 +934,73 @@ fn a_row_of_an_incremental_stream_published_below_where_its_partition_was_held_i
         state_delta: vec![StateChange::Put(mapped.to_record())],
         ..first_commit(Vec::new())
     };
-    store.apply(world, &pipeline, &naming);
-    store.apply(world, &pipeline, &cursor_commit(5));
-    let held = store.positions(&pipeline);
-    store.apply(world, &pipeline, &cursor_commit(8));
-    let rows = |offsets: Vec<i64>| {
-        let partitions: ArrayRef = Arc::new(Int64Array::from(vec![0; offsets.len()]));
-        let offsets: ArrayRef = Arc::new(Int64Array::from(offsets));
-        cells::rows(&batch(vec![("partition", partitions), ("offset", offsets)])).unwrap()
-    };
+    store.apply(world, pipeline, &naming);
+    store.apply(world, pipeline, &cursor_commit(5));
+    let held = store.positions(pipeline);
+    store.apply(world, pipeline, &cursor_commit(8));
+    (store, held)
+}
+
+/// Rows of partition `p0` at `offsets`.
+fn rows_at(offsets: Vec<i64>) -> Vec<Stored> {
+    let partitions: ArrayRef = Arc::new(Int64Array::from(vec![0; offsets.len()]));
+    let offsets: ArrayRef = Arc::new(Int64Array::from(offsets));
+    cells::rows(&batch(vec![("partition", partitions), ("offset", offsets)])).unwrap()
+}
+
+#[test]
+fn a_row_of_an_incremental_stream_published_below_where_its_partition_was_held_is_a_violation() {
+    let registered = incremental_world("below");
+    let world = registered.world();
+    let pipeline = PipelineId::parse("sim").unwrap();
+    let (store, held) = held_at_five(world, &pipeline);
     store.check_cursors(
         world,
         &pipeline,
-        &[("s0".to_owned(), rows(vec![5, 7]))],
+        &[("s0".to_owned(), rows_at(vec![5, 7]))],
         &held,
     );
     assert!(world.violations().is_empty(), "{:?}", world.violations());
-    store.check_cursors(world, &pipeline, &[("s0".to_owned(), rows(vec![4]))], &held);
+    store.check_cursors(
+        world,
+        &pipeline,
+        &[("s0".to_owned(), rows_at(vec![4]))],
+        &held,
+    );
+    let violations = world.violations();
+    assert_eq!(violations.len(), 1, "{violations:?}");
+    assert!(violations[0].contains("below"), "{violations:?}");
+    drop(registered);
+}
+
+#[test]
+fn a_row_published_below_where_a_stream_read_incrementally_part_way_was_held_is_a_violation() {
+    let registered = (0..1_000)
+        .map(|seed| World::register("below-part-way", &mut SplitMix64::new(seed)))
+        .find(|registered| {
+            let stream = &registered.world().workload.streams[0];
+            stream.reads[0] == ReadMode::Full && stream.reshaping.offset() == "offset"
+        })
+        .expect("some seed reads its first stream in full, its offsets as they are named");
+    let world = registered.world();
+    let pipeline = PipelineId::parse("sim").unwrap();
+    let (store, held) = held_at_five(world, &pipeline);
+    // Read in full, a row below where its partition was held is a read begun anew.
+    store.check_cursors(
+        world,
+        &pipeline,
+        &[("s0".to_owned(), rows_at(vec![4]))],
+        &held,
+    );
+    assert!(world.violations().is_empty(), "{:?}", world.violations());
+    // Read incrementally part way through the phase, it is a row landing twice.
+    world.read_incrementally("s0", world.phase());
+    store.check_cursors(
+        world,
+        &pipeline,
+        &[("s0".to_owned(), rows_at(vec![4]))],
+        &held,
+    );
     let violations = world.violations();
     assert_eq!(violations.len(), 1, "{violations:?}");
     assert!(violations[0].contains("below"), "{violations:?}");

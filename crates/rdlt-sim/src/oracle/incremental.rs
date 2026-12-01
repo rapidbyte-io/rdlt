@@ -1,14 +1,15 @@
-//! Streams an operator reads incrementally part way through a phase: a stream its runs replace from
-//! full reads is read incrementally once a run has left a full read of it part way, so the engine
-//! meets a full read filling a generation that an incremental read would take on, which it refuses
-//! `cursor_missing`, until the operator reads the stream in full again, as the refusal asks.
+//! Streams an operator reads incrementally part way through a phase: a stream its runs read in full
+//! is read incrementally once a run has left a full read of it part way, so the engine meets a full
+//! read that an incremental read takes on, which ends it with its first commit where it filled the
+//! stream's table, and is refused `cursor_missing` where it fills a generation, until the operator
+//! reads the stream in full again, as the refusal asks.
 
 #[cfg(test)]
 mod tests;
 
 use std::collections::BTreeMap;
 
-use rdlt_connector::PipelineId;
+use rdlt_connector::{PipelineId, ReadMode};
 use rdlt_engine::WriteMode;
 
 use super::rewritten::{Rewriting, left_part_way};
@@ -52,19 +53,31 @@ pub(super) fn incrementing(seed: Seed, workload: &Workload, rewriting: &Rewritin
         let drawn = rng.chance(INCREMENTAL_PER_MILLE);
         let phase = usize::try_from(rng.below(phases)).unwrap_or(0);
         if drawn && incremented(stream, streaming) && !rewriting.drawn.contains_key(&index) {
-            incrementing.drawn.insert(index, phase);
+            incrementing.drawn.insert(index, first(stream, phase));
         }
     }
     incrementing
 }
 
-/// Whether `stream`, in a world `streaming` or not, may be read incrementally part way: it replaces
-/// its table, so it is read in full in every phase, its source checkpoints alike whichever way it
-/// is read, and no run follows it without end: its partitions end, or its reads end on a
-/// checkpoint outside a streaming world.
+/// Whether `stream`, in a world `streaming` or not, may be read incrementally part way: it is read
+/// in full in its last phase, its source checkpoints alike whichever way it is read, and no run
+/// follows it without end: its partitions end, or its reads end on a checkpoint outside a
+/// streaming world.
 fn incremented(stream: &SimStream, streaming: bool) -> bool {
-    let replaced = stream.write == WriteMode::Replace;
-    replaced && (!stream.unbounded || (stream.final_checkpoint && !streaming))
+    let full = stream.reads[PHASES - 1] == ReadMode::Full;
+    full && (!stream.unbounded || (stream.final_checkpoint && !streaming))
+}
+
+/// The first phase an operator may read `stream` incrementally part way in, drawn as `phase`: the
+/// last for a stream that fills its table, as its first phase holds it as its combination reads
+/// it, which the incremental read taking a full read on would not; and the drawn one for a stream
+/// that replaces its table, whose refused read changes nothing.
+fn first(stream: &SimStream, phase: usize) -> usize {
+    if stream.write == WriteMode::Replace {
+        phase
+    } else {
+        PHASES - 1
+    }
 }
 
 impl Simulation {
@@ -79,8 +92,10 @@ impl Simulation {
             let stream = &self.world.workload.streams[index];
             let relaxed = self.relaxed[index];
             let reach = match stream.write {
+                WriteMode::Append => Reach::AppendedThenIncremental,
+                WriteMode::Merge => Reach::MergedThenIncremental,
                 WriteMode::Replace => Reach::ReplacedThenIncremental,
-                // Only a stream that replaces its table is drawn to be read so.
+                // The simulation writes a stream read in full no other way.
                 _ => continue,
             };
             let kept = relaxed.incremental.is_some() || relaxed.raced.is_some();
@@ -95,8 +110,10 @@ impl Simulation {
                     epoch: newest_epoch(&self.world, &id),
                     completed: completions(&self.world, &stream.name, phase),
                 },
+                succeeded: self.succeeded[phase][pipeline],
                 refused: false,
             });
+            self.world.read_incrementally(&stream.name, phase);
             incremented.push(pipeline);
             self.incrementing.left.push((index, reach));
         }
@@ -119,14 +136,15 @@ impl Simulation {
             refused: true,
             ..incremental
         });
+        self.world.read_in_full(&stream.name);
         true
     }
 
     /// Notes as reached each stream read incrementally part way where its phase's check of its
     /// tables, as the phase `stopped` short or not, held it exactly: the phase did not stop short,
     /// and the full read it found left part way stayed so once the switch's sessions were over, no
-    /// commit of theirs on its way then completing it, so the incremental read was refused until
-    /// the full read completed it.
+    /// commit of theirs on its way then completing it, so the incremental read ended it, or, where
+    /// it fills a generation, was refused until the full read completed it.
     pub(super) fn checked_increments(&mut self, stopped: bool) {
         for (index, reach) in self.incrementing.left.drain(..) {
             let Some(incremental) = self.relaxed[index].incremental else {

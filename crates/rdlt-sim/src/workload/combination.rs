@@ -40,9 +40,9 @@ use crate::reached::{Reach, Reached};
 /// to none: the rarest combination is reached about five times in a thousand seeds, so a change to
 /// the draws would miss one about once in 95, where 2500 seeds miss one about once in two hundred
 /// thousand. The ways of [`SWITCHES`] are reached, in 2500 seeds, about 60 times each written
-/// anew, and about 49 times read incrementally, replaced; what the seeds replayed to measure them
-/// bound is at least 26 and 28, and 31 times, so a sweep that long misses one under once in a
-/// hundred billion: [`unswitched`] holds it to them too.
+/// anew, and about 49, 25 and 38 times read incrementally, replaced, appended and merged; what the
+/// seeds replayed to measure them bound is at least 26 and 28, and 31, 15 and 16 times, so a sweep
+/// that long misses one under once in a million: [`unswitched`] holds it to them too.
 pub const SWEPT: usize = 2500;
 
 /// How a stream is read and written, as a sweep reaches it.
@@ -196,11 +196,13 @@ pub fn unreached(reached: impl IntoIterator<Item = Reached>) -> Vec<Combination>
 
 /// The ways a stream is switched part way that a long sweep must reach too, each while a full read
 /// its runs began was left part way: written anew, appended, then replaced, and replaced, then
-/// appended; and replaced, then read incrementally.
-pub const SWITCHES: [Reach; 3] = [
+/// appended; and read incrementally, replaced, appended or merged.
+pub const SWITCHES: [Reach; 5] = [
     Reach::AppendedThenReplaced,
     Reach::ReplacedThenAppended,
     Reach::ReplacedThenIncremental,
+    Reach::AppendedThenIncremental,
+    Reach::MergedThenIncremental,
 ];
 
 /// The ways of [`SWITCHES`] none of `reached` reached, in their order.
