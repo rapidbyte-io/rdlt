@@ -157,7 +157,7 @@ impl Source for Recorded {
         &'a self,
         stream: &'a StreamName,
         cursors: &'a [(PartitionId, Cursor)],
-    ) -> BoxFuture<'a, Result<()>> {
+    ) -> BoxFuture<'a, Result<Vec<PartitionId>>> {
         self.stop_at(Stop::Acknowledged);
         let refused = self
             .refusals
@@ -476,7 +476,7 @@ impl Source for ChangesOnly {
         &'a self,
         stream: &'a StreamName,
         cursors: &'a [(PartitionId, Cursor)],
-    ) -> BoxFuture<'a, Result<()>> {
+    ) -> BoxFuture<'a, Result<Vec<PartitionId>>> {
         self.inner.committed(stream, cursors)
     }
 }

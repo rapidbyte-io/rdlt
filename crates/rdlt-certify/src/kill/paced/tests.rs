@@ -91,8 +91,8 @@ impl Source for Scripted {
         &'a self,
         _: &'a StreamName,
         _: &'a [(PartitionId, Cursor)],
-    ) -> BoxFuture<'a, Result<()>> {
-        Box::pin(async { Ok(()) })
+    ) -> BoxFuture<'a, Result<Vec<PartitionId>>> {
+        Box::pin(async { Ok(Vec::new()) })
     }
 
     fn max_calls(&self) -> Option<NonZeroUsize> {

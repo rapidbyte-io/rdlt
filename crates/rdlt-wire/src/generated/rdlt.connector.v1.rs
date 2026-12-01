@@ -1019,8 +1019,13 @@ pub struct CommittedCursor {
     pub cursor: ::core::option::Option<Cursor>,
 }
 /// The answer to a committed report.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct CommittedResponse {}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CommittedResponse {
+    /// The ids of the partitions whose cursors the source did not apply, as none it sent this host
+    /// or was asked to read from; each one of the report's, once.
+    #[prost(string, repeated, tag = "1")]
+    pub unsent: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
 /// Asks a source where it stands for a partition outside the engine.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ReadAcknowledgedRequest {
@@ -1854,8 +1859,8 @@ pub mod connector_client {
             self.inner.unary(req, path, codec).await
         }
         /// Reports cursors a destination committed: each a checkpoint a read sent this host, or the
-        /// cursor a read of its started from. A report of any other position is refused as transient,
-        /// with the code "position_unsent".
+        /// cursor a read of its started from. The source applies those and answers the partitions of
+        /// any other position, unapplied.
         pub async fn open(
             &mut self,
             request: impl tonic::IntoRequest<super::OpenRequest>,
@@ -2004,8 +2009,8 @@ pub mod connector_server {
             request: tonic::Request<super::CommittedRequest>,
         ) -> std::result::Result<tonic::Response<super::CommittedResponse>, tonic::Status>;
         /// Reports cursors a destination committed: each a checkpoint a read sent this host, or the
-        /// cursor a read of its started from. A report of any other position is refused as transient,
-        /// with the code "position_unsent".
+        /// cursor a read of its started from. The source applies those and answers the partitions of
+        /// any other position, unapplied.
         async fn open(
             &self,
             request: tonic::Request<super::OpenRequest>,

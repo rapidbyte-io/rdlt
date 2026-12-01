@@ -14,7 +14,7 @@ use rdlt_connector_reference::{ChangesSource, LogSource};
 use rdlt_host::remote::Client;
 use rdlt_wire::ACKNOWLEDGED;
 
-use crate::acknowledged::{checkpoints_from, committed, handshake, read_from};
+use crate::acknowledged::{checkpoints_from, committed, handshake, heard, read_from};
 use crate::support::plane_client;
 
 /// A client of `served`, handshaken and configured with `config`.
@@ -55,16 +55,11 @@ async fn standing(client: &mut Client, stream: &str, partition: &str) -> Option<
     asked.await.expect("the source tells").into_inner().cursor
 }
 
-/// Asserts `report` was refused as a position its host was neither sent nor read from.
+/// Asserts `report`, of one position, was answered with its partition unsent: a position its
+/// host was neither sent nor read from.
 fn unheard(report: Result<tonic::Response<v1::CommittedResponse>, tonic::Status>, what: &str) {
-    let refused = report.expect_err(what);
-    let error = carried(&refused, &|text| text);
-    assert_eq!(error.code(), Some("position_unsent"), "{what}: {error}");
-    assert_eq!(
-        error.kind(),
-        ConnectorErrorKind::Transient,
-        "{what}: {error}"
-    );
+    let unsent = report.expect(what).into_inner().unsent;
+    assert_eq!(unsent.len(), 1, "{what}: {unsent:?}");
 }
 
 #[tokio::test]
@@ -146,9 +141,7 @@ async fn refused_and_unheard(mut client: Client, partition: &str, forged: v1::Cu
     let report = client
         .rpc
         .committed(committed("orders", partition, last.clone()));
-    report
-        .await
-        .expect("a checkpoint the read was sent is heard");
+    heard(report.await, "a checkpoint the read was sent is heard");
     let told = standing(&mut client, "orders", partition).await;
     assert_eq!(told, Some(last.clone()), "{what}");
     // And a read from where the partition ends, which the source issued, is accepted.
@@ -233,9 +226,7 @@ async fn a_host_is_heard_for_where_its_source_says_a_read_started_and_for_no_rea
         .committed(committed("kept", "resumes", asked.clone()));
     unheard(report.await, "the cursor the source did not start from");
     let report = client.rpc.committed(committed("kept", "resumes", kept));
-    report
-        .await
-        .expect("where the source said it started is heard");
+    heard(report.await, "where the source said it started is heard");
     // A read that failed before it sent anything of its partition leaves its start unheard.
     let failed = read_from(&mut client, "kept", "fails", Some(asked.clone())).await;
     failed.expect_err("the read fails");
@@ -247,7 +238,7 @@ async fn a_host_is_heard_for_where_its_source_says_a_read_started_and_for_no_rea
     let idle = checkpoints_from(&mut client, "kept", "idle", Some(asked.clone())).await;
     assert!(idle.is_empty());
     let report = client.rpc.committed(committed("kept", "idle", asked));
-    report.await.expect("where an idle read started is heard");
+    heard(report.await, "where an idle read started is heard");
 }
 
 #[tokio::test]

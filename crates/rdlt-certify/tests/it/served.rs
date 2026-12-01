@@ -373,7 +373,7 @@ impl Source for OpeningSource {
         &'a self,
         stream: &'a StreamName,
         cursors: &'a [(PartitionId, Cursor)],
-    ) -> BoxFuture<'a, rdlt_connector::Result<()>> {
+    ) -> BoxFuture<'a, rdlt_connector::Result<Vec<PartitionId>>> {
         self.0.committed(stream, cursors)
     }
 }
@@ -534,7 +534,7 @@ impl Source for ListedSource {
         &'a self,
         stream: &'a StreamName,
         cursors: &'a [(PartitionId, Cursor)],
-    ) -> BoxFuture<'a, rdlt_connector::Result<()>> {
+    ) -> BoxFuture<'a, rdlt_connector::Result<Vec<PartitionId>>> {
         self.0.committed(stream, cursors)
     }
 }

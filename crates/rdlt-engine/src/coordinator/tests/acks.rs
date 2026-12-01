@@ -12,7 +12,7 @@ use super::{Answer, Harness, Setup, cursor, ended, name, partition, position, st
 use crate::config::{CommitPolicy, RetryPolicy};
 use crate::coordinator::delta::Collected;
 use crate::coordinator::{Coordinator, Phases, Template};
-use crate::error::ErrorKind;
+use crate::error::{ErrorKind, codes};
 use crate::partition::Progress;
 use crate::plan::WriteMode;
 use crate::report::{Acks, Trigger};
@@ -41,7 +41,7 @@ fn answer() -> impl Strategy<Value = Answer> {
     prop_oneof![
         3 => Just(Answer::Accept),
         2 => Just(Answer::Refuse),
-        1 => Just(Answer::Unsent),
+        1 => Just(Answer::Overrun("p0")),
     ]
 }
 
@@ -337,26 +337,37 @@ async fn a_commit_with_nothing_to_publish_makes_the_reports_owed() {
 
 #[tokio::test(start_paused = true)]
 async fn a_partition_at_a_cursor_owed_at_the_last_commit_ends_the_attempt() {
-    let (task, harness) = Setup::new(
-        vec![stream(WriteMode::Append, None, 1)],
-        vec![partition("p0", false)],
-    )
-    .start()
-    .await;
-    harness.answers.lock().push_back(Answer::Unsent);
-    harness.send(Progress::Started { partition: 0 });
-    harness.seal(0, 1, 5, PartitionState::Cursor(cursor(5)), None);
-    harness.end(0, false);
-    let error = ended(task)
-        .await
-        .expect_err("the last commit's report failed");
-    assert_eq!(error.kind(), ErrorKind::Source);
-    assert!(error.is_retryable());
-    assert_eq!(error.stream(), Some(&name()));
-    // The commit landed, and counts so.
-    let counters = harness.tally.counters();
-    assert_eq!((harness.commit_count(), counters.commits.end), (1, 1));
-    assert_eq!(counters.acks.failed, 1);
+    // A refused report ends it with the source's error; one answered unsent, with the engine's.
+    for (answer, failed, code) in [
+        (Answer::Refuse, 1, None),
+        (Answer::Overrun("p0"), 0, Some(codes::POSITION_UNSENT)),
+    ] {
+        let (task, harness) = Setup::new(
+            vec![stream(WriteMode::Append, None, 1)],
+            vec![partition("p0", false)],
+        )
+        .start()
+        .await;
+        harness.answers.lock().push_back(answer);
+        harness.send(Progress::Started { partition: 0 });
+        harness.seal(0, 1, 5, PartitionState::Cursor(cursor(5)), None);
+        harness.end(0, false);
+        let error = ended(task)
+            .await
+            .expect_err("the last commit's report told nothing");
+        assert_eq!(error.kind(), ErrorKind::Source, "{answer:?}");
+        assert!(error.is_retryable(), "{answer:?}");
+        assert_eq!(
+            (error.code(), error.connector_code()),
+            (code, None),
+            "{answer:?}"
+        );
+        assert_eq!(error.stream(), Some(&name()), "{answer:?}");
+        // The commit landed, and counts so.
+        let counters = harness.tally.counters();
+        assert_eq!((harness.commit_count(), counters.commits.end), (1, 1));
+        assert_eq!(counters.acks.failed, failed, "{answer:?}");
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -385,12 +396,12 @@ async fn a_done_partition_owed_at_the_last_commit_is_given_up_and_counted() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_done_partition_refused_as_never_sent_is_given_up_at_once() {
+async fn a_done_partition_answered_as_never_sent_is_given_up_at_once() {
     let (task, harness) = committing_each_seal(1).start().await;
     harness
         .answers
         .lock()
-        .extend([Answer::Accept, Answer::Unsent]);
+        .extend([Answer::Accept, Answer::Overrun("p0")]);
     harness.send(Progress::Started { partition: 0 });
     harness.seal(0, 1, 5, PartitionState::Cursor(cursor(5)), None);
     harness.seal(0, 2, 5, PartitionState::Done, None);
@@ -402,10 +413,50 @@ async fn a_done_partition_refused_as_never_sent_is_given_up_at_once() {
     assert_eq!(
         acks,
         Acks {
-            failed: 1,
+            failed: 0,
             dropped: 1
         }
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_busy_partition_answered_unsent_commit_after_commit_ends_no_attempt_and_others_are_told()
+{
+    // As a source answers whose remembered checkpoints `p0`'s later ones keep overrunning: more
+    // reports in a row than the run makes attempts.
+    let mut setup = committing_each_seal(2);
+    setup.retry = RetryPolicy::default().max_attempts(2);
+    let (task, harness) = setup.start().await;
+    harness.answers.lock().extend([Answer::Overrun("p0"); 4]);
+    for partition in 0..2 {
+        harness.send(Progress::Started { partition });
+    }
+    for at in 1..=4 {
+        let state = |partition| PartitionState::Cursor(cursor(at * 10 + partition));
+        harness.seal(0, at * 2 - 1, 5, state(0), None);
+        harness.seal(1, at * 2, 5, state(1), None);
+    }
+    harness.end(0, false);
+    harness.end(1, false);
+    ended(task)
+        .await
+        .expect("a cursor a partition moved past ends nothing");
+    let told = harness.acks.lock().clone();
+    let heard = |at: usize| {
+        let told = told.iter().flat_map(|(_, cursors)| cursors);
+        told.filter(|(partition, _)| *partition == id(at)).count()
+    };
+    // `p1` is told at every report; `p0` once its reports reach the source.
+    assert!(heard(1) >= 4, "{told:?}");
+    let last = |at: usize| {
+        let told = told.iter().flat_map(|(_, cursors)| cursors);
+        told.filter(|(partition, _)| *partition == id(at))
+            .map(|(_, cursor)| cursor.clone())
+            .last()
+    };
+    assert_eq!(last(0), Some(cursor(40)), "{told:?}");
+    assert_eq!(last(1), Some(cursor(41)), "{told:?}");
+    assert_eq!(harness.tally.counters().acks, Acks::default());
 }
 
 #[tokio::test(start_paused = true)]

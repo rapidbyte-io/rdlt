@@ -430,9 +430,13 @@ fn committed(
 ) -> Result<()> {
     let name = StreamName::new(&stream.name).expect("valid stream name");
     for (partition, cursor) in cursors {
-        world
+        // A position it was not sent goes unheard, and the rest apply.
+        if !world
             .reports
-            .hear(&stream.name, partition, cursor, cursor.next)?;
+            .hear(&stream.name, partition, cursor, cursor.next)?
+        {
+            continue;
+        }
         if !stream.replayable {
             // It forgets the rows before what it hears; the oracle checks they landed once the
             // phase is over.

@@ -570,7 +570,7 @@ impl Source for Noting {
         &'a self,
         stream: &'a rdlt_connector::StreamName,
         cursors: &'a [(rdlt_connector::PartitionId, rdlt_connector::Cursor)],
-    ) -> BoxFuture<'a, rdlt_connector::Result<()>> {
+    ) -> BoxFuture<'a, rdlt_connector::Result<Vec<rdlt_connector::PartitionId>>> {
         self.inner.committed(stream, cursors)
     }
 }

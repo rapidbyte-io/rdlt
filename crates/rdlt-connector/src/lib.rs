@@ -164,9 +164,8 @@ pub use sink::{
     SourceEvent, admitted_partition_channel, partition_channel,
 };
 pub use source::{
-    ACKNOWLEDGED_CODE, InvalidPlan, POSITION_UNSENT, Partition, PartitionPlan, ReadRequest,
-    ReadStream, Sent, Source, SourceConnector, SourceFactory, Streams, source_factory,
-    source_factory_from,
+    ACKNOWLEDGED_CODE, InvalidPlan, Partition, PartitionPlan, ReadRequest, ReadStream, Sent,
+    Source, SourceConnector, SourceFactory, Streams, source_factory, source_factory_from,
 };
 #[cfg(feature = "certify")]
 pub use source::{

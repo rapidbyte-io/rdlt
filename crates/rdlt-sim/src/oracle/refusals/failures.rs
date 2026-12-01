@@ -157,7 +157,9 @@ impl Disrupted {
 /// the model judges, nor is what a fault or the scenario's disruptions, `disrupted`, cause: a stop
 /// where the runs were stopped, a fence, which a destination raises, where another run or a reset
 /// fenced them, and otherwise an error a connector or its host raised, the engine's wait for a
-/// call ending, the budget's wait ending, or a panic the world injected.
+/// call ending, the budget's wait ending, a panic the world injected, or a position the source
+/// answered it was never sent, as a source process started again after a kill answers what the
+/// process before it sent.
 pub(in crate::oracle) fn unfaulted(failures: &[Failure], disrupted: Disrupted) -> Option<&Failure> {
     failures.iter().find(|failure| {
         let faulted = match failure.kind {
@@ -167,6 +169,7 @@ pub(in crate::oracle) fn unfaulted(failures: &[Failure], disrupted: Disrupted) -
                 failure.origin != Origin::Engine
                     || kind == ErrorKind::Memory
                     || failure.code == Some(codes::DEADLINE_EXCEEDED)
+                    || failure.code == Some(codes::POSITION_UNSENT)
                     || (kind == ErrorKind::Internal && failure.text.contains(INJECTED_PANIC))
             }
         };

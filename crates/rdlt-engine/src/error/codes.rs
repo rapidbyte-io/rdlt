@@ -231,6 +231,11 @@ pub const PLAN_NESTED_NORMALIZE_COLUMN: Code = Code("plan_nested_normalize_colum
 /// The code of the error for two selected streams that would load one table.
 pub const PLAN_TABLE_COLLISION: Code = Code("plan_table_collision");
 
+/// The code of the error for an attempt that ends with a partition at a cursor its source
+/// answered it was never sent, none newer having taken its place: a retryable Source error, as
+/// the next attempt tells the partition from where its read starts.
+pub const POSITION_UNSENT: Code = Code("position_unsent");
+
 /// The code of the error for a push the stream's read mode does not take.
 pub const PUSH_UNEXPECTED: Code = Code("push_unexpected");
 

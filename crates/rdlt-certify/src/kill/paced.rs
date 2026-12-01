@@ -123,7 +123,7 @@ impl Source for Paced {
         &'a self,
         stream: &'a StreamName,
         cursors: &'a [(PartitionId, Cursor)],
-    ) -> BoxFuture<'a, Result<()>> {
+    ) -> BoxFuture<'a, Result<Vec<PartitionId>>> {
         self.source.committed(stream, cursors)
     }
 

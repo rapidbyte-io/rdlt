@@ -74,7 +74,6 @@ const PUBLISHED_CODES: &[&str] = &[
     UNSENDABLE_TYPE,
     UNENCODABLE_BATCH,
     PUBLISHED_CODE,
-    crate::source::POSITION_UNSENT,
     crate::source::ACKNOWLEDGED_CODE,
     rdlt_wire::limits::LIMIT_EXCEEDED,
     rdlt_wire::limits::LIMIT_BELOW_MINIMUM,

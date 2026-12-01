@@ -108,15 +108,19 @@ model ADR 0037 sets, where a weaker one would:
     of its stream and partition, 2^18 at most, and apart from them, for 2^18 partitions at most,
     each partition's newest checkpoint and where the host's latest read of it started. A
     partition that goes quiet, or ends, at a checkpoint is reported at it by the commit that
-    seals it, however many checkpoints other partitions send the host meanwhile; one forgotten
-    from the ring would have the report refused whole, and every later one that names it. A
-    checkpoint is the source's statement of a position. Where a read started is the host's,
-    which by asking to read from there has said everything before it is committed, and which
-    the source vouched for by accepting the read. A report of any
-    other position is refused as transient, with the code `position_unsent`, and nothing of the
-    report is told to the source. The positions are remembered for the process, not the
-    connection, so a host that dials again reports what it committed. One type holds the rule,
-    `rdlt_connector::Sent`, which a source that binds its reports in process uses too.
+    seals it, however many checkpoints other partitions send the host meanwhile. A checkpoint
+    is the source's statement of a position. Where a read started is the host's, which by
+    asking to read from there has said everything before it is committed, and which the source
+    vouched for by accepting the read. A report is answered cursor by cursor: the source
+    applies the positions it remembers, and the answer (`CommittedResponse.unsent`) names the
+    partitions of any other, which the source never hears of. Such a cursor is one its
+    partition has moved past, as one commit outlasting more checkpoints than the ring holds
+    leaves a busy partition's, so it costs the report's other partitions nothing. The positions
+    are remembered for the process, not the connection, so a host that dials again reports what
+    it committed. One type holds the rule, `rdlt_connector::Sent` (`Sent::knows`), which a
+    source that binds its reports in process uses too: its stream's `committed` answers one
+    result, so it applies the positions it remembers and none of any other, and the engine takes
+    the report as told; a newer cursor of the partition follows.
   - Where a read started is noted only once the source has accepted the read: when it sends
     data or a checkpoint, or ends the read cleanly. A read the source refuses, or that fails
     before either, leaves nothing to report. It is one start a partition a host, replaced by
@@ -143,15 +147,19 @@ model ADR 0037 sets, where a weaker one would:
     the report's error once every stream's report is made, and the next tells it from where its
     read starts. A source that refuses every report therefore fails the run once no attempt is
     left. Each failed report is counted in the run report's `acks.failed`.
+  - A cursor a report's answer names unsent stays owed, counting no failure: a newer cursor of
+    its partition takes its place, and is told. One still owed at the attempt's last commit,
+    where no newer one can come, ends the attempt as a retryable Source error of the engine's,
+    coded `position_unsent`, and the next attempt tells the partition from where its read starts.
   - A partition that ends done is told its last position with the commit that records it
     done: the last checkpoint among the commit's seals, or with none there the cursor the
     partition stood at, so a report of that cursor that failed in an earlier attempt is still
     made. No later attempt reads the partition, so a cursor of it still owed is given up, and
     counted in `acks.dropped`, at the attempt's last commit, after as many failed reports in a
-    row as the run makes attempts, or at once where its source refuses it as `position_unsent`,
-    which a source started again does for ever. Nothing owed is kept across attempts, in state
-    or in memory: a durable entry would need a commit that publishes nothing to clear it, and
-    a source started again would refuse it for ever.
+    row as the run makes attempts, or at once where its source answers it unsent, as a source
+    started again does for ever. Nothing owed is kept across attempts, in state or in memory: a
+    durable entry would need a commit that publishes nothing to clear it, and a source started
+    again would answer it unsent for ever.
   - A commit that publishes no row and records nothing but partitions where they stood is no
     progress: it does not reset the count of failed attempts. Positions are compared byte for
     byte. A source whose every attempt moves a position still retries without end; a limit on

@@ -148,6 +148,18 @@ fn a_run_with_faults_may_fail_only_with_what_a_fault_or_a_disruption_causes() {
 }
 
 #[test]
+fn a_position_a_source_started_again_answers_unsent_is_a_fault_s_doing() {
+    // The engine ends the attempt itself, once the source a kill started again answers that it
+    // never sent a position the attempt's last commit recorded.
+    let unsent = engine(ErrorKind::Source, Some(codes::POSITION_UNSENT), "s0");
+    let disrupted = Disrupted {
+        stopped: false,
+        fenced: false,
+    };
+    assert!(unfaulted(std::slice::from_ref(&unsent), disrupted).is_none());
+}
+
+#[test]
 fn a_stop_or_a_fence_is_excused_only_where_the_scenario_stops_or_fences_the_runs() {
     let stopped = engine(ErrorKind::Cancelled, None, "s0");
     // A fence is a destination's error.

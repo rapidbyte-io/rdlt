@@ -257,17 +257,22 @@ impl Connector for Service {
             })
             .collect::<Result<Vec<_>, Invalid>>()
             .map_err(|e| invalid(&e))?;
+        // A report reaches a configured source alone, whatever it holds.
+        let source = self.source()?;
         // A host is heard for what it was sent or read from, and nothing else of its choosing:
-        // a report of anything else is refused before the source hears of it.
-        let host = self.host_name.as_deref();
-        let sent = &self.served.sent;
-        sent.admit(host, &stream, &cursors)
-            .map_err(|error| status(&error))?;
-        self.source()?
-            .committed(&stream, &cursors)
-            .await
-            .map_err(|error| status(&error))?;
-        Ok(Response::new(v1::CommittedResponse {}))
+        // the source hears none of the rest, which the answer names.
+        let (host, sent) = (self.host_name.as_deref(), &self.served.sent);
+        let (known, unknown): (Vec<_>, Vec<_>) = cursors
+            .into_iter()
+            .partition(|(partition, cursor)| sent.knows(host, &stream, partition, cursor));
+        let mut unsent: Vec<PartitionId> = unknown.into_iter().map(|(id, _)| id).collect();
+        if !known.is_empty() {
+            let told = source.committed(&stream, &known).await;
+            unsent.extend(told.map_err(|error| status(&error))?);
+        }
+        Ok(Response::new(v1::CommittedResponse {
+            unsent: unsent.iter().map(|id| id.as_str().to_owned()).collect(),
+        }))
     }
 
     async fn open(

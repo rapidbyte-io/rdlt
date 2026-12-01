@@ -201,7 +201,11 @@ message CommittedCursor {
 }
 
 // The answer to a committed report.
-message CommittedResponse {}
+message CommittedResponse {
+  // The ids of the partitions whose cursors the source did not apply, as none it sent this host
+  // or was asked to read from; each one of the report's, once.
+  repeated string unsent = 1;
+}
 
 // Asks a source where it stands for a partition outside the engine.
 message ReadAcknowledgedRequest {

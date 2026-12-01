@@ -246,11 +246,16 @@ impl<'a> Probed<'a> {
         let mut keeps = None;
         for (index, cursor) in read.checkpoints.iter().take(TOLD).enumerate() {
             let told = [(id.clone(), cursor.clone())];
-            bounded_call(
+            let unsent = bounded_call(
                 "committed",
                 self.source.committed(self.stream.name(), &told),
             )
             .await?;
+            // A checkpoint the read was just sent is one the source must apply.
+            if !unsent.is_empty() {
+                let what = "answered a checkpoint its read just sent as unsent";
+                return Err(self.violation(id, what));
+            }
             // A partition that keeps no position may keep none still; one that keeps one stands
             // where it was told.
             let now = self.position(id).await?;

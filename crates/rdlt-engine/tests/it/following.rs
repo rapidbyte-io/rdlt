@@ -96,7 +96,7 @@ impl Source for Shaped {
         &'a self,
         stream: &'a StreamName,
         cursors: &'a [(PartitionId, Cursor)],
-    ) -> BoxFuture<'a, rdlt_connector::Result<()>> {
+    ) -> BoxFuture<'a, rdlt_connector::Result<Vec<PartitionId>>> {
         self.inner().committed(stream, cursors)
     }
 

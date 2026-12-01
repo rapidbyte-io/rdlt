@@ -32,7 +32,7 @@ pub use acknowledged::{AcknowledgedReader, Acknowledging};
 pub use acknowledging::{acknowledging_source_factory, acknowledging_source_factory_from};
 pub use adapter::{source_factory, source_factory_from};
 pub use plan::{InvalidPlan, Partition, PartitionPlan};
-pub use sent::{POSITION_UNSENT, Sent};
+pub use sent::Sent;
 
 /// A source connector, as its author writes it.
 ///
@@ -158,7 +158,7 @@ pub trait ReadStream<S: SourceConnector>: Send + Sync + 'static {
     ///
     /// Each cursor is a checkpoint a read of its partition sent this host, or where the host's
     /// latest read of the partition started, which [`read`](Self::read) accepted: a served
-    /// connector refuses a report of anything else before this is called. A position may be
+    /// connector leaves anything else out of the report before this is called. A position may be
     /// reported more than once, and one older than the last: a stream never moves back for it.
     fn committed(
         &self,
@@ -300,13 +300,17 @@ pub trait Source: Send + Sync {
     /// a read the source accepts may report where it started as committed.
     fn read(&self, request: ReadRequest, sink: PartitionSink) -> BoxFuture<'_, Result<()>>;
 
-    /// Reports that `cursors` of `stream` are committed: each a checkpoint a read sent, or
-    /// where a read the source accepted started.
+    /// Reports that `cursors` of `stream` are committed, each a checkpoint a read sent or where a
+    /// read the source accepted started; the partitions whose cursors the source did not apply.
+    ///
+    /// A served source applies the cursors its host was sent or read from and names the others,
+    /// each of which its partition has moved past (see [`Sent`]); in process every cursor applies.
+    /// An error fails the report whole.
     fn committed<'a>(
         &'a self,
         stream: &'a StreamName,
         cursors: &'a [(PartitionId, Cursor)],
-    ) -> BoxFuture<'a, Result<()>>;
+    ) -> BoxFuture<'a, Result<Vec<PartitionId>>>;
 
     /// The most calls into the source that may be in flight at once, a read each; none where
     /// nothing bounds them, as in process.

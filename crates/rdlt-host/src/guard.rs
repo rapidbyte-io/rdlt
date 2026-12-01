@@ -106,7 +106,7 @@ impl Source for Guarded<Box<dyn Source>> {
         &'a self,
         stream: &'a StreamName,
         cursors: &'a [(PartitionId, Cursor)],
-    ) -> BoxFuture<'a, Result<()>> {
+    ) -> BoxFuture<'a, Result<Vec<PartitionId>>> {
         let Self { inner, redactions } = self;
         Box::pin(answered(
             async move { inner.committed(stream, cursors).await },

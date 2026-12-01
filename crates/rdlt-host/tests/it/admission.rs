@@ -688,15 +688,11 @@ async fn a_checkpoint_one_host_was_sent_is_its_own_to_report_and_no_other_host_s
     let sent = checkpoints_from(&mut host, "accounts", "changes", None).await;
     let checkpoint = sent.first().expect("a checkpoint is sent").clone();
     let reported = || committed("accounts", "changes", checkpoint.clone());
-    let refused = other
-        .rpc
-        .committed(reported())
-        .await
-        .expect_err("not its own");
-    let refused = rdlt_connector::wire::error(&refused, &|text| text);
-    assert_eq!(refused.code(), Some("position_unsent"), "{refused}");
-    let heard = host.rpc.committed(reported()).await;
-    heard.expect("the host it was sent to reports it");
+    let answered = other.rpc.committed(reported()).await;
+    let unsent = answered.expect("answered").into_inner().unsent;
+    assert_eq!(unsent, ["changes"], "not its own");
+    let told = host.rpc.committed(reported()).await;
+    crate::acknowledged::heard(told, "the host it was sent to reports it");
 }
 
 #[tokio::test(start_paused = true)]

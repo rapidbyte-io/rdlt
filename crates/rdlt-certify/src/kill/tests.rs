@@ -514,8 +514,9 @@ impl rdlt_connector::Source for Cursors {
         &'a self,
         _: &'a rdlt_connector::StreamName,
         _: &'a [(rdlt_connector::PartitionId, rdlt_connector::Cursor)],
-    ) -> rdlt_connector::BoxFuture<'a, rdlt_connector::Result<()>> {
-        Box::pin(async { Ok(()) })
+    ) -> rdlt_connector::BoxFuture<'a, rdlt_connector::Result<Vec<rdlt_connector::PartitionId>>>
+    {
+        Box::pin(async { Ok(Vec::new()) })
     }
 
     fn max_calls(&self) -> Option<std::num::NonZeroUsize> {

@@ -548,7 +548,7 @@ impl Source for Down {
         &'a self,
         stream: &'a StreamName,
         cursors: &'a [(PartitionId, rdlt_connector::Cursor)],
-    ) -> BoxFuture<'a, rdlt_connector::Result<()>> {
+    ) -> BoxFuture<'a, rdlt_connector::Result<Vec<PartitionId>>> {
         self.0.committed(stream, cursors)
     }
 
@@ -624,7 +624,7 @@ impl Source for Replaced {
         &'a self,
         stream: &'a StreamName,
         cursors: &'a [(PartitionId, rdlt_connector::Cursor)],
-    ) -> BoxFuture<'a, rdlt_connector::Result<()>> {
+    ) -> BoxFuture<'a, rdlt_connector::Result<Vec<PartitionId>>> {
         self.0.committed(stream, cursors)
     }
 

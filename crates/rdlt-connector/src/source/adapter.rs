@@ -197,13 +197,14 @@ impl<C: SourceConnector> Source for SourceAdapter<C> {
         &'a self,
         stream: &'a StreamName,
         cursors: &'a [(PartitionId, Cursor)],
-    ) -> BoxFuture<'a, Result<()>> {
-        match self.stream(stream) {
-            Ok(found) => found
+    ) -> BoxFuture<'a, Result<Vec<PartitionId>>> {
+        Box::pin(async move {
+            let found = self.stream(stream)?;
+            let told = found
                 .stream
-                .committed(&self.connector, cursors, found.version),
-            Err(error) => Box::pin(async move { Err(error) }),
-        }
+                .committed(&self.connector, cursors, found.version);
+            told.await.map(|()| Vec::new())
+        })
     }
 }
 

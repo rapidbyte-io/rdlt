@@ -414,7 +414,11 @@ pub(crate) static COMMITTED_REQUEST: Form = Form {
 pub(crate) static COMMITTED_RESPONSE: Form = Form {
     name: "CommittedResponse",
     size: size_of::<v1::CommittedResponse>(),
-    fields: &[],
+    fields: &[Field {
+        number: 1,
+        kind: Kind::String,
+        repeated: true,
+    }],
 };
 
 /// The form of `ConfigureRequest`.

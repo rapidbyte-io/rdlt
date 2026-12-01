@@ -153,7 +153,7 @@ impl Source for WaitedSource {
         &'a self,
         stream: &'a StreamName,
         cursors: &'a [(PartitionId, Cursor)],
-    ) -> BoxFuture<'a, Result<()>> {
+    ) -> BoxFuture<'a, Result<Vec<PartitionId>>> {
         let call = self.inner.committed(stream, cursors);
         Box::pin(self.waits.within("the committed report", call))
     }

@@ -98,11 +98,10 @@ async fn a_source_that_tells_accepts_the_feature_when_offered_and_tells_what_it_
     let cursor = checkpoints(&mut client, "accounts", "changes")
         .await
         .remove(0);
-    client
+    let report = client
         .rpc
-        .committed(committed("accounts", "changes", cursor.clone()))
-        .await
-        .expect("the commit is heard");
+        .committed(committed("accounts", "changes", cursor.clone()));
+    heard(report.await, "the commit is heard");
     let after = client
         .rpc
         .read_acknowledged(asked())
@@ -174,6 +173,15 @@ pub(crate) async fn read_from(
     Ok(checkpoints)
 }
 
+/// Asserts `report` was answered with every position it carried applied, none unsent.
+pub(crate) fn heard(
+    report: Result<tonic::Response<v1::CommittedResponse>, tonic::Status>,
+    what: &str,
+) {
+    let unsent = report.expect(what).into_inner().unsent;
+    assert!(unsent.is_empty(), "{what}: {unsent:?}");
+}
+
 pub(crate) fn committed(stream: &str, partition: &str, cursor: v1::Cursor) -> v1::CommittedRequest {
     v1::CommittedRequest {
         stream: Some(v1::StreamName {
@@ -205,15 +213,9 @@ async fn a_host_acknowledges_only_the_checkpoints_its_reads_were_sent() {
     let changes = Served::new().with_source(acknowledging_source_factory::<ChangesSource>());
     let mut client = connected(&Arc::new(changes)).await;
     let mut rpc = client.rpc.clone();
-    let refused = |refused: Result<_, tonic::Status>, what: &str| {
-        let Err(refused): Result<tonic::Response<v1::CommittedResponse>, _> = refused else {
-            panic!("{what} was acknowledged");
-        };
-        // Transient: a host that reads again is sent checkpoints it can report.
-        let error = carried(&refused, &|text| text);
-        let (kind, code) = (error.kind(), error.code());
-        assert_eq!(kind, ConnectorErrorKind::Transient, "{what}: {error}");
-        assert_eq!(code, Some("position_unsent"), "{what}: {error}");
+    let unheard = |answered: Result<tonic::Response<v1::CommittedResponse>, _>, what: &str| {
+        let unsent = answered.expect("answered").into_inner().unsent;
+        assert_eq!(unsent.len(), 1, "{what} was acknowledged: {unsent:?}");
     };
     // A position past every change, which no read was sent.
     let beyond = v1::Cursor {
@@ -221,34 +223,25 @@ async fn a_host_acknowledges_only_the_checkpoints_its_reads_were_sent() {
         bytes: br#"{"next":18446744073709551615,"done":true}"#.to_vec().into(),
     };
     let unread = rpc.committed(committed("accounts", "changes", beyond.clone()));
-    refused(unread.await, "a position no read was sent");
+    unheard(unread.await, "a position no read was sent");
     let sent = checkpoints(&mut client, "accounts", "changes").await;
     assert!(sent.len() > 1, "{sent:?}");
-    // Still refused, though the partition has been read: it is none of what the read was sent.
+    // Still unheard, though the partition has been read: it is none of what the read was sent.
     let unsent = rpc.committed(committed("accounts", "changes", beyond));
-    refused(unsent.await, "a position the read was not sent");
+    unheard(unsent.await, "a position the read was not sent");
     // A checkpoint is its stream's and its partition's, in the format it was sent in.
     let checkpoint = sent[0].clone();
     let elsewhere = rpc.committed(committed("accounts", "snapshot-0", checkpoint.clone()));
-    refused(elsewhere.await, "another partition's checkpoint");
+    unheard(elsewhere.await, "another partition's checkpoint");
     let other = rpc.committed(committed("orders", "changes", checkpoint.clone()));
-    refused(other.await, "another stream's checkpoint");
+    unheard(other.await, "another stream's checkpoint");
     let reformatted = v1::Cursor {
         version: checkpoint.version + 1,
         ..checkpoint.clone()
     };
     let another = rpc.committed(committed("accounts", "changes", reformatted));
-    refused(another.await, "a checkpoint in another format");
-    // One refused position refuses the report whole: nothing of it is told to the source.
-    let mut mixed = committed("accounts", "changes", checkpoint.clone());
-    mixed.cursors.push(v1::CommittedCursor {
-        partition: "snapshot-0".to_owned(),
-        cursor: Some(checkpoint.clone()),
-    });
-    refused(
-        rpc.committed(mixed).await,
-        "a report with a position unread",
-    );
+    unheard(another.await, "a checkpoint in another format");
+    // The source hears of none of them.
     let standing = rpc.read_acknowledged(asked()).await;
     assert_eq!(
         standing.expect("the source tells").into_inner().cursor,
@@ -265,7 +258,7 @@ async fn a_host_acknowledges_only_the_checkpoints_its_reads_were_sent() {
     // Every checkpoint the read was sent is acknowledged, more than once too.
     for cursor in sent.iter().chain(&sent) {
         let told = rpc.committed(committed("accounts", "changes", cursor.clone()));
-        told.await.expect("a checkpoint the read was sent is heard");
+        heard(told.await, "a checkpoint the read was sent is heard");
     }
 }
 
@@ -302,17 +295,15 @@ async fn a_host_that_dials_again_acknowledges_what_it_was_sent_and_a_connector_s
     let told = again
         .rpc
         .committed(committed("orders", "changes", sent[0].clone()));
-    told.await.expect("the report is heard");
-    // The connector started again remembers nothing it sent: the report is refused as transient.
+    heard(told.await, "the report is heard");
+    // The connector started again remembers nothing it sent: the report's partition is unsent.
     let restarted = Arc::new(changes());
     let mut fresh = connected(&restarted).await;
     let unknown = fresh
         .rpc
         .committed(committed("orders", "changes", sent[1].clone()));
-    let refused = unknown.await.expect_err("the report is refused");
-    let error = carried(&refused, &|text| text);
-    assert_eq!(error.kind(), ConnectorErrorKind::Transient, "{error}");
-    assert_eq!(error.code(), Some("position_unsent"), "{error}");
+    let unsent = unknown.await.expect("answered").into_inner().unsent;
+    assert_eq!(unsent, ["changes"]);
     // A host that reads on from a position has said everything before it is committed: the
     // connector hears it for where its read starts, though it sent no such checkpoint.
     let last = sent.last().expect("a checkpoint").clone();
@@ -321,8 +312,7 @@ async fn a_host_that_dials_again_acknowledges_what_it_was_sent_and_a_connector_s
     let told = fresh
         .rpc
         .committed(committed("orders", "changes", last.clone()));
-    told.await
-        .expect("the report of where the read started is heard");
+    heard(told.await, "the report of where the read started is heard");
     let standing = fresh.rpc.read_acknowledged(v1::ReadAcknowledgedRequest {
         stream: Some(v1::StreamName {
             namespace: None,
@@ -337,12 +327,8 @@ async fn a_host_that_dials_again_acknowledges_what_it_was_sent_and_a_connector_s
         let elsewhere = fresh
             .rpc
             .committed(committed(stream, partition, last.clone()));
-        let refused = carried(&elsewhere.await.expect_err("refused"), &|text| text);
-        assert_eq!(
-            refused.code(),
-            Some("position_unsent"),
-            "{stream} {partition}"
-        );
+        let unsent = elsewhere.await.expect("answered").into_inner().unsent;
+        assert_eq!(unsent, [partition], "{stream} {partition}");
     }
     // Nor is a position the host makes up beyond where it reads from.
     let beyond = v1::Cursor {
@@ -350,9 +336,8 @@ async fn a_host_that_dials_again_acknowledges_what_it_was_sent_and_a_connector_s
         bytes: br#"{"next":18446744073709551615,"done":true}"#.to_vec().into(),
     };
     let forged = fresh.rpc.committed(committed("orders", "changes", beyond));
-    let refused = carried(&forged.await.expect_err("refused"), &|text| text);
-    assert_eq!(refused.code(), Some("position_unsent"));
-    assert_eq!(refused.kind(), ConnectorErrorKind::Transient);
+    let unsent = forged.await.expect("answered").into_inner().unsent;
+    assert_eq!(unsent, ["changes"]);
 }
 
 #[tokio::test]
@@ -407,4 +392,24 @@ async fn asking_a_source_the_handshake_did_not_accept_is_refused_as_unsupported(
         assert_eq!(error.kind(), ConnectorErrorKind::Unsupported, "{error}");
         assert_eq!(error.code(), Some("acknowledged"), "{error}");
     }
+}
+
+#[tokio::test]
+async fn a_report_applies_the_positions_its_host_was_sent_beside_one_it_was_not() {
+    let changes = Served::new().with_source(acknowledging_source_factory::<ChangesSource>());
+    let mut client = connected(&Arc::new(changes)).await;
+    let sent = checkpoints(&mut client, "accounts", "changes").await;
+    let checkpoint = sent[0].clone();
+    // The changes' checkpoint, and the same position of a snapshot partition, which no read sent.
+    let mut mixed = committed("accounts", "changes", checkpoint.clone());
+    mixed.cursors.push(v1::CommittedCursor {
+        partition: "snapshot-0".to_owned(),
+        cursor: Some(checkpoint.clone()),
+    });
+    let answered = client.rpc.committed(mixed).await;
+    let unsent = answered.expect("answered").into_inner().unsent;
+    assert_eq!(unsent, ["snapshot-0"]);
+    let standing = client.rpc.read_acknowledged(asked()).await;
+    let standing = standing.expect("the source tells").into_inner();
+    assert_eq!(standing.cursor, Some(checkpoint));
 }

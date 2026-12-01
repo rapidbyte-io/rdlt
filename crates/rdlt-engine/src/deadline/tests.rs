@@ -265,10 +265,10 @@ impl rdlt_connector::Source for SlowSource {
         &'a self,
         _stream: &'a rdlt_connector::StreamName,
         _cursors: &'a [(rdlt_connector::PartitionId, rdlt_connector::Cursor)],
-    ) -> BoxFuture<'a, Result<()>> {
+    ) -> BoxFuture<'a, Result<Vec<rdlt_connector::PartitionId>>> {
         Box::pin(async {
             after(self.0).await;
-            Ok(())
+            Ok(Vec::new())
         })
     }
 }
@@ -285,7 +285,7 @@ async fn every_call_into_a_source_but_a_read_ends_at_the_wait() {
             source.check().await,
             source.discover().await.map(drop),
             source.plan(&stream, &state).await.map(drop),
-            source.committed(&stream, &[]).await,
+            source.committed(&stream, &[]).await.map(drop),
         ];
         let took = if answers { WAIT / 2 } else { WAIT };
         assert_eq!(started.elapsed(), took * 4);

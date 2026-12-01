@@ -70,8 +70,8 @@ impl Source for Planning {
         &'a self,
         _stream: &'a StreamName,
         _cursors: &'a [(PartitionId, Cursor)],
-    ) -> BoxFuture<'a, Result<()>> {
-        Box::pin(async { Ok(()) })
+    ) -> BoxFuture<'a, Result<Vec<PartitionId>>> {
+        Box::pin(async { Ok(Vec::new()) })
     }
 }
 

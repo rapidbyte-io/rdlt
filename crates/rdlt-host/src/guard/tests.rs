@@ -41,13 +41,13 @@ fn an_error_is_kept_without_the_secrets_its_connector_was_sent_in_any_of_its_tex
 #[test]
 fn a_code_is_kept_whole_or_withheld_whole_and_never_rewritten() {
     use rdlt_connector::wire::{HOST_CODES, INVALID_CODE};
-    use rdlt_connector::{POSITION_UNSENT, RETENTION_LOST, SCHEMA_CONFLICT};
+    use rdlt_connector::{CURSOR_UNISSUED, RETENTION_LOST, SCHEMA_CONFLICT};
     let redactions = Redactions::new();
     // Values no secret, which occur in codes: a user, a schema, a flag, a separator.
     for value in ["connector", "schema", "on", "lost", "_", "pg"] {
         redactions.add(value);
     }
-    let codes = [RETENTION_LOST, POSITION_UNSENT, SCHEMA_CONFLICT];
+    let codes = [RETENTION_LOST, CURSOR_UNISSUED, SCHEMA_CONFLICT];
     for code in codes.into_iter().chain(HOST_CODES.iter().copied()) {
         let raised =
             ConnectorError::new(ConnectorErrorKind::Transient, "it failed").with_code(code);
@@ -158,7 +158,8 @@ impl rdlt_connector::Source for Carrying {
         &'a self,
         _stream: &'a rdlt_connector::StreamName,
         _cursors: &'a [(rdlt_connector::PartitionId, rdlt_connector::Cursor)],
-    ) -> rdlt_connector::BoxFuture<'a, rdlt_connector::Result<()>> {
+    ) -> rdlt_connector::BoxFuture<'a, rdlt_connector::Result<Vec<rdlt_connector::PartitionId>>>
+    {
         unreachable!("no test asks")
     }
 
@@ -321,7 +322,8 @@ impl rdlt_connector::Source for PanicsEagerly {
         &'a self,
         _stream: &'a rdlt_connector::StreamName,
         _cursors: &'a [(rdlt_connector::PartitionId, rdlt_connector::Cursor)],
-    ) -> rdlt_connector::BoxFuture<'a, rdlt_connector::Result<()>> {
+    ) -> rdlt_connector::BoxFuture<'a, rdlt_connector::Result<Vec<rdlt_connector::PartitionId>>>
+    {
         unreachable!("no test asks")
     }
 }

@@ -91,7 +91,7 @@ impl Source for Named {
         &'a self,
         _: &'a StreamName,
         _: &'a [(PartitionId, Cursor)],
-    ) -> BoxFuture<'a, Result<()>> {
+    ) -> BoxFuture<'a, Result<Vec<PartitionId>>> {
         unreachable!("nothing commits")
     }
 }

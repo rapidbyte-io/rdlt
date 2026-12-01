@@ -64,23 +64,27 @@ impl Reports {
     }
 
     /// Hears the report that `position`, encoded as `cursor`, of `partition` of `stream` is
-    /// committed.
+    /// committed, where the source was asked to read from the position or sent it: whether it
+    /// heard it.
+    ///
+    /// Any other position goes unheard, as a served source answers it unsent.
     ///
     /// # Errors
     ///
-    /// The report is refused where the source was neither asked to read from the position nor
-    /// sent it, and where the source refuses every report.
+    /// The report is refused where the source refuses every report.
     pub(crate) fn hear<C: Serialize>(
         &self,
         stream: &str,
         partition: &PartitionId,
         cursor: &C,
         position: u64,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let name = StreamName::new(stream).expect("valid stream name");
         let encoded = Cursor::encode(VERSION, cursor).expect("a simulated cursor encodes");
         let sent = Arc::clone(&self.sent.lock());
-        sent.admit(None, &name, &[(partition.clone(), encoded)])?;
+        if !sent.knows(None, &name, partition, &encoded) {
+            return Ok(false);
+        }
         if self.refusing.load(Ordering::SeqCst) {
             self.refused.fetch_add(1, Ordering::SeqCst);
             let message = "the source refuses every report";
@@ -88,7 +92,7 @@ impl Reports {
         }
         let key = (stream.to_owned(), partition.to_string());
         self.told.lock().insert(key, position);
-        Ok(())
+        Ok(true)
     }
 
     /// Makes the source refuse every report, or hear them again; answers how many it refused

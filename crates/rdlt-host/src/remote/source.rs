@@ -1,5 +1,9 @@
 //! The engine's source for a connector served on the other end of a connection.
 
+#[cfg(test)]
+mod tests;
+
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
@@ -31,6 +35,28 @@ pub(super) fn invalid(invalid: &Invalid) -> ConnectorError {
         format!("the connector sent an invalid message: {invalid}"),
     )
     .with_code(INVALID_MESSAGE)
+}
+
+/// The partitions of the report of `cursors` that a source answered it did not apply, as `named`
+/// names them: each one of the report's, once.
+fn unsent(
+    cursors: &[(PartitionId, Cursor)],
+    named: Vec<String>,
+) -> Result<Vec<PartitionId>, Invalid> {
+    let reported: BTreeMap<&str, &PartitionId> = cursors
+        .iter()
+        .map(|(partition, _)| (partition.as_str(), partition))
+        .collect();
+    let mut unsent = BTreeSet::new();
+    for name in named {
+        let partition = reported
+            .get(name.as_str())
+            .ok_or(Invalid::Unknown("unsent partition"))?;
+        if !unsent.insert(*partition) {
+            return Err(Invalid::Duplicate("unsent partition"));
+        }
+    }
+    Ok(unsent.into_iter().cloned().collect())
 }
 
 impl Source for RemoteSource {
@@ -93,7 +119,7 @@ impl Source for RemoteSource {
         &'a self,
         stream: &'a StreamName,
         cursors: &'a [(PartitionId, Cursor)],
-    ) -> BoxFuture<'a, rdlt_connector::Result<()>> {
+    ) -> BoxFuture<'a, rdlt_connector::Result<Vec<PartitionId>>> {
         Box::pin(async move {
             // Reporting committed cursors has no deadline of its own; it takes a commit's.
             let (connection, deadline) =
@@ -109,10 +135,10 @@ impl Source for RemoteSource {
                     })
                     .collect(),
             };
-            connection
+            let answered = connection
                 .call(deadline, "the committed report", client.committed(request))
                 .await?;
-            Ok(())
+            unsent(cursors, answered.unsent).map_err(|error| invalid(&error))
         })
     }
 

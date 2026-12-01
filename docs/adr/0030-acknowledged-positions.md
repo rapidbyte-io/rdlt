@@ -56,9 +56,11 @@ source keeps it outside the engine.
 - **The wire.** The handshake feature `acknowledged` is accepted where the client offers it and the
   source is served by the factory that answers. A report that a position is committed is heard
   for a checkpoint a read sent the reporting host, and for where that host's latest read of
-  the partition started, once the source accepted the read; the engine reports every partition
-  a commit covers, moved or not, so a report that failed is made again by the next commit, else
-  by the next attempt (ADR 0044). `ReadAcknowledged(stream, partition)` answers the encoded
+  the partition started, once the source accepted the read, and the answer names the partitions
+  of any other position, which the source never hears of; the engine reports every partition a
+  commit covers, moved or not, so a report that failed is made again by the next commit, else
+  by the next attempt, and a cursor answered unsent stays owed until a newer one replaces it
+  (ADR 0044). `ReadAcknowledged(stream, partition)` answers the encoded
   cursor, or none, and is refused as unsupported on a connection whose handshake did not accept
   the feature.
   `rdlt-certify` asks every question over one connection of its own, which never reads or

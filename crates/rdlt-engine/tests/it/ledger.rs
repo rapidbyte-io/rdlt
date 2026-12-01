@@ -687,8 +687,9 @@ impl rdlt_connector::Source for Waiting {
         &'a self,
         _stream: &'a StreamName,
         _cursors: &'a [(rdlt_connector::PartitionId, rdlt_connector::Cursor)],
-    ) -> rdlt_connector::BoxFuture<'a, rdlt_connector::Result<()>> {
-        Box::pin(async { Ok(()) })
+    ) -> rdlt_connector::BoxFuture<'a, rdlt_connector::Result<Vec<rdlt_connector::PartitionId>>>
+    {
+        Box::pin(async { Ok(Vec::new()) })
     }
 }
 
@@ -830,8 +831,9 @@ impl rdlt_connector::Source for SaysStopped {
         &'a self,
         _stream: &'a StreamName,
         _cursors: &'a [(rdlt_connector::PartitionId, rdlt_connector::Cursor)],
-    ) -> rdlt_connector::BoxFuture<'a, rdlt_connector::Result<()>> {
-        Box::pin(async { Ok(()) })
+    ) -> rdlt_connector::BoxFuture<'a, rdlt_connector::Result<Vec<rdlt_connector::PartitionId>>>
+    {
+        Box::pin(async { Ok(Vec::new()) })
     }
 }
 

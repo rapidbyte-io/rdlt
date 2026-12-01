@@ -83,7 +83,7 @@ impl Source for Late {
         &'a self,
         stream: &'a StreamName,
         cursors: &'a [(PartitionId, rdlt_connector::Cursor)],
-    ) -> BoxFuture<'a, rdlt_connector::Result<()>> {
+    ) -> BoxFuture<'a, rdlt_connector::Result<Vec<PartitionId>>> {
         self.inner.committed(stream, cursors)
     }
 

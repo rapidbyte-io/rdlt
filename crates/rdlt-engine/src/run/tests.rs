@@ -43,7 +43,7 @@ impl Source for Idle {
         &'a self,
         _: &'a StreamName,
         _: &'a [(PartitionId, Cursor)],
-    ) -> BoxFuture<'a, Result<()>> {
+    ) -> BoxFuture<'a, Result<Vec<PartitionId>>> {
         unreachable!("the run is never polled")
     }
 }

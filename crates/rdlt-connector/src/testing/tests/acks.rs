@@ -3,20 +3,25 @@
 mod phased;
 
 use std::collections::BTreeMap;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use parking_lot::Mutex;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::super::{Outcome, Report, certify_source};
-use crate::catalog::{Checkpointing, ReadMode, StreamSpec};
+use super::super::{Outcome, Report, certify_source, certify_source_factory};
+use crate::catalog::{Catalog, Checkpointing, ReadMode, StreamSpec};
+use crate::cursor::Cursor;
 use crate::emitter::Emitter;
 use crate::error::{ConnectorError, ConnectorErrorKind, Result};
 use crate::id::{PartitionId, StreamName};
-use crate::source::{Partition, ReadStream, SourceConnector, Streams};
-use crate::spec::ConnectContext;
+use crate::sink::PartitionSink;
+use crate::source::{
+    Acknowledging, Partition, PartitionPlan, ReadRequest, ReadStream, Source, SourceConnector,
+    SourceFactory, Streams, acknowledging_source_factory,
+};
+use crate::spec::{BoxFuture, ConnectContext, ConnectorSpec};
 use crate::state::StreamState;
 
 /// Positions kept outside any connection, as a broker keeps a group's offsets: by the name a
@@ -339,4 +344,83 @@ async fn a_queue_that_checkpoints_more_than_a_clause_holds_leaves_s_ack_unobserv
         "{report}"
     );
     assert_eq!(report.failures().count(), 0, "{report}");
+}
+
+/// A source that applies every report of committed cursors and answers each of its partitions
+/// unsent all the same.
+struct Unheard(Arc<dyn Source>);
+
+impl Source for Unheard {
+    fn check(&self) -> BoxFuture<'_, Result<()>> {
+        self.0.check()
+    }
+
+    fn discover(&self) -> BoxFuture<'_, Result<Catalog>> {
+        self.0.discover()
+    }
+
+    fn plan<'a>(
+        &'a self,
+        stream: &'a StreamName,
+        state: &'a StreamState,
+    ) -> BoxFuture<'a, Result<PartitionPlan>> {
+        self.0.plan(stream, state)
+    }
+
+    fn read(&self, request: ReadRequest, sink: PartitionSink) -> BoxFuture<'_, Result<()>> {
+        self.0.read(request, sink)
+    }
+
+    fn committed<'a>(
+        &'a self,
+        stream: &'a StreamName,
+        cursors: &'a [(PartitionId, Cursor)],
+    ) -> BoxFuture<'a, Result<Vec<PartitionId>>> {
+        Box::pin(async move {
+            self.0.committed(stream, cursors).await?;
+            Ok(cursors.iter().map(|(id, _)| id.clone()).collect())
+        })
+    }
+}
+
+/// The queue's factory, its sources [`Unheard`].
+struct UnheardFactory(Box<dyn SourceFactory>);
+
+impl SourceFactory for UnheardFactory {
+    fn spec(&self) -> &ConnectorSpec {
+        self.0.spec()
+    }
+
+    fn connect(
+        &self,
+        config: serde_json::Value,
+        context: ConnectContext,
+    ) -> BoxFuture<'_, Result<Box<dyn Source>>> {
+        Box::pin(async move {
+            let source = self.0.connect(config, context).await?;
+            Ok(Box::new(Unheard(Arc::from(source))) as Box<dyn Source>)
+        })
+    }
+
+    fn acknowledges(&self) -> bool {
+        self.0.acknowledges()
+    }
+
+    fn connect_acknowledging(
+        &self,
+        config: serde_json::Value,
+        context: ConnectContext,
+    ) -> BoxFuture<'_, Result<Acknowledging>> {
+        Box::pin(async move {
+            let (source, reader) = self.0.connect_acknowledging(config, context).await?;
+            Ok((Arc::new(Unheard(source)) as Arc<dyn Source>, reader))
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_source_answering_a_checkpoint_it_sent_unsent_fails_s_ack() {
+    let factory = UnheardFactory(acknowledging_source_factory::<Queue>());
+    let report = certify_source_factory(&factory, json!({ "name": "unheard" })).await;
+    assert!(matches!(outcome(&report), Outcome::Failed(_)), "{report}");
 }

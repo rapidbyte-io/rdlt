@@ -5,13 +5,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
-use rdlt_connector::{
-    ConnectorError, Cursor, POSITION_UNSENT, PartitionId, PartitionState, StateChange, StateKey,
-};
+use rdlt_connector::{Cursor, PartitionId, PartitionState, StateChange, StateKey, StreamName};
 
 use super::delta::Collected;
 use super::{Coordinator, cancelled};
-use crate::error::{Error, Side};
+use crate::error::{Error, ErrorKind, Side, codes};
 use crate::report::{Acks, Trigger};
 use crate::status::Step;
 
@@ -72,25 +70,50 @@ impl Owed {
     }
 }
 
+/// What a report of `owed` its source answered at a commit that falls at `turn` leaves of its
+/// cursors, where the source did not apply those of the partitions `unsent`, none it was sent.
+///
+/// A served source keeps each partition's newest checkpoint and latest start, so such a cursor
+/// is one its partition has moved past: it stays owed, counting no failure, until a newer cursor
+/// of the partition takes its place. One of a partition recorded done is given up, as no later
+/// attempt reads the partition; one still owed at the attempt's last commit ends the attempt, and
+/// the next tells the partition from where its read starts.
+fn unheard(
+    mut owed: BTreeMap<PartitionId, Owing>,
+    unsent: &BTreeSet<PartitionId>,
+    turn: Turn,
+) -> Failed {
+    let (mut dropped, mut ends) = (0, false);
+    owed.retain(|partition, owing| {
+        if !unsent.contains(partition) {
+            return false;
+        }
+        if owing.done {
+            dropped += 1;
+            return false;
+        }
+        ends |= turn == Turn::Last;
+        true
+    });
+    Failed {
+        owed,
+        dropped,
+        ends,
+    }
+}
+
 /// What a report of `owed` that failed with `error`, at a commit that falls at `turn`, leaves of
 /// its cursors, where `attempts` failed reports in a row exhaust a partition's.
 ///
-/// A cursor of a partition recorded done is given up at the attempt's last commit, once its
-/// reports are exhausted, or where the source never sent it: no later attempt reads the
-/// partition to report it. A partition at a cursor ends the attempt then instead, and the next
-/// tells it from where its read starts.
-fn failed(
-    mut owed: BTreeMap<PartitionId, Owing>,
-    error: &ConnectorError,
-    turn: Turn,
-    attempts: NonZeroU32,
-) -> Failed {
-    let unsent = error.code() == Some(POSITION_UNSENT);
+/// A cursor of a partition recorded done is given up at the attempt's last commit, or once its
+/// reports are exhausted: no later attempt reads the partition to report it. A partition at a
+/// cursor ends the attempt then instead, and the next tells it from where its read starts.
+fn failed(mut owed: BTreeMap<PartitionId, Owing>, turn: Turn, attempts: NonZeroU32) -> Failed {
     let (mut dropped, mut ends) = (0, false);
     owed.retain(|_, owing| {
         owing.failures = owing.failures.saturating_add(1);
         let spent = turn == Turn::Last || owing.failures >= attempts.get();
-        if owing.done && (spent || unsent) {
+        if owing.done && spent {
             dropped += 1;
             return false;
         }
@@ -102,6 +125,20 @@ fn failed(
         dropped,
         ends,
     }
+}
+
+/// Why an attempt ends with a partition of `stream` at a cursor its source answered unsent, as
+/// [`unheard`] says: retryable, so the next attempt tells the partition from where its read
+/// starts.
+fn unheard_error(stream: &StreamName) -> Error {
+    let context = format!(
+        "acknowledging stream {stream}: its source answered it was never sent a position a commit \
+         recorded, and no newer one of the partition took its place"
+    );
+    Error::new(ErrorKind::Source, context)
+        .with_code(codes::POSITION_UNSENT)
+        .with_stream(stream)
+        .retryable()
 }
 
 impl Coordinator {
@@ -146,13 +183,15 @@ impl Coordinator {
     /// that failed and the owed cursors given up.
     ///
     /// Every partition a commit covers is told, moved or not, so a report that failed or was
-    /// lost is made again by the next commit, else by the next attempt.
+    /// lost is made again by the next commit, else by the next attempt. A cursor the source
+    /// answers it did not apply, as none it sent, stays owed as [`unheard`] says.
     ///
     /// # Errors
     ///
     /// The source's error where a partition at a cursor is still owed at the attempt's last
-    /// commit, or after as many failed reports in a row as the run makes attempts; every stream
-    /// is told first. A cancelled error where the attempt is cancelled while a report is made.
+    /// commit, or after as many failed reports in a row as the run makes attempts; a retryable
+    /// Source error coded `position_unsent` where the source answered it unsent; every stream is
+    /// told first. A cancelled error where the attempt is cancelled while a report is made.
     pub(super) async fn acknowledge(
         &mut self,
         reported: BTreeMap<usize, Cursor>,
@@ -183,19 +222,24 @@ impl Coordinator {
                     break;
                 }
             };
-            let Err(error) = told else {
-                continue;
+            let (left, error) = match told {
+                Ok(unsent) => (unheard(owed, &unsent.into_iter().collect(), turn), None),
+                Err(error) => {
+                    acks.failed = acks.failed.saturating_add(1);
+                    let attempts = self.parts.retry.attempts();
+                    (failed(owed, turn, attempts), Some(error))
+                }
             };
-            let failed = failed(owed, &error, turn, self.parts.retry.attempts());
-            acks.failed = acks.failed.saturating_add(1);
-            acks.dropped = acks.dropped.saturating_add(failed.dropped);
-            if !failed.owed.is_empty() {
-                self.owed.0.insert(stream, failed.owed);
+            acks.dropped = acks.dropped.saturating_add(left.dropped);
+            if !left.owed.is_empty() {
+                self.owed.0.insert(stream, left.owed);
             }
-            if failed.ends && ended.is_none() {
-                let error =
-                    Error::connector(Side::Source, format!("acknowledging stream {name}"), error)
-                        .with_stream(name);
+            if left.ends && ended.is_none() {
+                let context = format!("acknowledging stream {name}");
+                let error = error.map_or_else(
+                    || unheard_error(name),
+                    |error| Error::connector(Side::Source, context, error).with_stream(name),
+                );
                 ended = Some(error);
             }
         }

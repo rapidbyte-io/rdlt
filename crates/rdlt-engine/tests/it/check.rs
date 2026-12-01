@@ -73,7 +73,7 @@ impl Source for Unchecked {
         &'a self,
         stream: &'a StreamName,
         cursors: &'a [(PartitionId, Cursor)],
-    ) -> BoxFuture<'a, Result<()>> {
+    ) -> BoxFuture<'a, Result<Vec<PartitionId>>> {
         self.0.committed(stream, cursors)
     }
 }

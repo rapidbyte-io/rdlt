@@ -66,7 +66,7 @@ impl Source for SupervisedSource {
         &'a self,
         stream: &'a StreamName,
         cursors: &'a [(PartitionId, Cursor)],
-    ) -> BoxFuture<'a, rdlt_connector::Result<()>> {
+    ) -> BoxFuture<'a, rdlt_connector::Result<Vec<PartitionId>>> {
         Box::pin(async move {
             let (source, words) = self.source().await?;
             words.explain(source.committed(stream, cursors).await).await

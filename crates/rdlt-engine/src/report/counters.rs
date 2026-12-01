@@ -75,8 +75,9 @@ pub struct Acks {
     /// Reports the source refused, or whose answer was lost: each leaves the cursors it carried
     /// owed to the next commit's report.
     pub failed: u64,
-    /// Owed cursors of partitions recorded done that no report told: no later attempt reads
-    /// such a partition, so its source trails where the destination holds it.
+    /// Owed cursors given up: of partitions recorded done that no report told, which no later
+    /// attempt reads, so their source trails where the destination holds them; and those a source
+    /// answered it did not apply, of partitions that moved past them.
     pub dropped: u64,
 }
 

@@ -70,8 +70,9 @@ enum Answer {
     Accept,
     /// Refused as a transient failure, as a lost report is.
     Refuse,
-    /// Refused as holding a position the source never sent, as a source started again does.
-    Unsent,
+    /// Answered with the partition named unsent and the rest applied, as a source answers whose
+    /// remembered checkpoints the partition's later ones pushed its cursor out of.
+    Overrun(&'static str),
     /// Never answered.
     Hang,
 }
@@ -221,7 +222,7 @@ impl Source for Listener {
         &'a self,
         stream: &'a StreamName,
         cursors: &'a [(PartitionId, Cursor)],
-    ) -> BoxFuture<'a, Result<()>> {
+    ) -> BoxFuture<'a, Result<Vec<PartitionId>>> {
         Box::pin(async move {
             let landed = self.commits.lock().len();
             self.asked.lock().push((cursors.to_vec(), landed));
@@ -231,17 +232,21 @@ impl Source for Listener {
                 "acknowledged before any commit landed"
             );
             let answer = self.answers.lock().pop_front().unwrap_or(Answer::Accept);
+            let unsent = |partition: &PartitionId| match answer {
+                Answer::Overrun(id) => partition.as_str() == id,
+                _ => false,
+            };
             match answer {
-                Answer::Accept => {}
+                Answer::Accept | Answer::Overrun(_) => {}
                 Answer::Refuse => return Err(transient("the report was lost")),
-                Answer::Unsent => {
-                    let error = transient("a position this host was never sent");
-                    return Err(error.with_code(rdlt_connector::POSITION_UNSENT));
-                }
                 Answer::Hang => std::future::pending::<()>().await,
             }
-            self.acks.lock().push((stream.clone(), cursors.to_vec()));
-            Ok(())
+            let (unsent, applied): (Vec<_>, Vec<_>) = cursors
+                .iter()
+                .cloned()
+                .partition(|(partition, _)| unsent(partition));
+            self.acks.lock().push((stream.clone(), applied));
+            Ok(unsent.into_iter().map(|(partition, _)| partition).collect())
         })
     }
 }
@@ -295,8 +300,8 @@ impl Source for Planned {
         &'a self,
         _stream: &'a StreamName,
         _cursors: &'a [(PartitionId, Cursor)],
-    ) -> BoxFuture<'a, Result<()>> {
-        Box::pin(async { Ok(()) })
+    ) -> BoxFuture<'a, Result<Vec<PartitionId>>> {
+        Box::pin(async { Ok(Vec::new()) })
     }
 }
 

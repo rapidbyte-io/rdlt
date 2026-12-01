@@ -53,10 +53,10 @@ pub const MIN_IDENTIFIER_LEN: u16 = 16;
 /// that host report one of them committed, and for how many partitions their newest checkpoint
 /// and where their latest read started.
 ///
-/// Beyond them the oldest checkpoint is forgotten, and a report of it refused as transient; the
-/// partitions are counted apart, so no number of checkpoints forgets a partition's newest or
-/// where its read started. A checkpoint costs about thirty bytes and a partition about fifty, so
-/// a host costs the connector some twenty megabytes at most.
+/// Beyond them the oldest checkpoint is forgotten, and a report of it answered unsent while the
+/// rest of the report applies; the partitions are counted apart, so no number of checkpoints
+/// forgets a partition's newest or where its read started. A checkpoint costs about thirty bytes
+/// and a partition about fifty, so a host costs the connector some twenty megabytes at most.
 pub const MAX_ACKNOWLEDGEABLE: usize = 1 << 18;
 
 /// Bytes: bounds the message, and each cause, of a connector's error as a host keeps it.

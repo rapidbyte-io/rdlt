@@ -250,7 +250,7 @@ fn every_code_the_protocol_defines_is_one_a_host_keeps_as_it_is() {
     for root in [manifest.join("src"), manifest.join("../rdlt-wire/src")] {
         codes_beneath(&root, &mut defined);
     }
-    assert!(defined.len() >= 20, "too few codes found: {defined:?}");
+    assert!(defined.len() >= 15, "too few codes found: {defined:?}");
     for code in &defined {
         assert!(super::published(code), "{code} is not published");
     }

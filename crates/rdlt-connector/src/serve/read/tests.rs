@@ -71,7 +71,7 @@ impl Source for Stuck {
         &'a self,
         _: &'a StreamName,
         _: &'a [(PartitionId, Cursor)],
-    ) -> BoxFuture<'a, Result<()>> {
+    ) -> BoxFuture<'a, Result<Vec<PartitionId>>> {
         unreachable!("the tests only read")
     }
 }
@@ -230,7 +230,7 @@ impl Source for Pushing {
         &'a self,
         _: &'a StreamName,
         _: &'a [(PartitionId, Cursor)],
-    ) -> BoxFuture<'a, Result<()>> {
+    ) -> BoxFuture<'a, Result<Vec<PartitionId>>> {
         unreachable!("the tests only read")
     }
 }

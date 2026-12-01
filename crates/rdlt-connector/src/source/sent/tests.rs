@@ -1,6 +1,5 @@
-use super::{POSITION_UNSENT, Sent};
+use super::Sent;
 use crate::cursor::Cursor;
-use crate::error::ConnectorErrorKind;
 use crate::id::{PartitionId, StreamName};
 
 fn stream(name: &str) -> StreamName {
@@ -37,28 +36,18 @@ fn a_position_is_its_hosts_its_streams_its_partitions_and_its_formats() {
 }
 
 #[test]
-fn a_report_is_admitted_whole_or_refused_whole_as_transient() {
+fn a_cursor_is_known_to_the_host_its_partition_sent_it_alone() {
     let sent = Sent::default();
     let (orders, p0, p1) = (stream("orders"), partition("p0"), partition("p1"));
     let (first, second) = (cursor(1, b"1"), cursor(1, b"2"));
     sent.note(None, &orders, &p0, &first);
     sent.note(None, &orders, &p1, &second);
-    let known = [(p0.clone(), first.clone()), (p1.clone(), second.clone())];
-    assert!(sent.admit(None, &orders, &known).is_ok());
-    assert!(sent.admit(None, &orders, &[]).is_ok());
-    for unknown in [
-        vec![(p0.clone(), second.clone())],
-        vec![(p0.clone(), first.clone()), (p1.clone(), first.clone())],
-        vec![(p1.clone(), first.clone()), (p0.clone(), first.clone())],
-    ] {
-        let refused = sent.admit(None, &orders, &unknown).expect_err("refused");
-        assert_eq!(refused.kind(), ConnectorErrorKind::Transient);
-        assert_eq!(refused.code(), Some(POSITION_UNSENT));
-    }
-    let another = sent
-        .admit(Some("host"), &orders, &known)
-        .expect_err("refused");
-    assert_eq!(another.code(), Some(POSITION_UNSENT));
+    assert!(sent.knows(None, &orders, &p0, &first));
+    assert!(sent.knows(None, &orders, &p1, &second));
+    // Another partition's checkpoint, and another host's, are not.
+    assert!(!sent.knows(None, &orders, &p0, &second));
+    assert!(!sent.knows(None, &orders, &p1, &first));
+    assert!(!sent.knows(Some("host"), &orders, &p0, &first));
 }
 
 #[test]
@@ -186,8 +175,7 @@ fn a_partition_s_newest_checkpoint_outlasts_every_other_partition_s_checkpoints(
     assert!(sent.knows(None, &orders, &quiet, &newest));
     assert!(!sent.knows(None, &orders, &quiet, &older));
     assert!(!sent.knows(Some("host"), &orders, &quiet, &newest));
-    let report = [(quiet.clone(), newest.clone()), (busy, cursor(1, b"4"))];
-    assert!(sent.admit(None, &orders, &report).is_ok());
+    assert!(sent.knows(None, &orders, &busy, &cursor(1, b"4")));
     // A read of the partition started again keeps its newest checkpoint beside its start.
     let start = cursor(1, b"start");
     sent.started(None, &orders, &quiet, &start);

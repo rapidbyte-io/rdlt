@@ -64,7 +64,7 @@ impl Source for Pushing {
         &'a self,
         stream: &'a StreamName,
         cursors: &'a [(PartitionId, Cursor)],
-    ) -> BoxFuture<'a, Result<()>> {
+    ) -> BoxFuture<'a, Result<Vec<PartitionId>>> {
         self.inner.committed(stream, cursors)
     }
 }

@@ -6,7 +6,8 @@
 //! Where a read started is the host's, which the source vouched for by accepting the read: it
 //! is noted only then, and a source that started elsewhere says where with its first checkpoint.
 //! A host is heard for either, of the same stream and partition, and for nothing else of its
-//! choosing.
+//! choosing: a served source names a report's other positions back to it unapplied, and one that
+//! binds its reports in process applies none of them.
 
 #[cfg(test)]
 mod tests;
@@ -17,13 +18,8 @@ use std::hash::{BuildHasher as _, RandomState};
 use parking_lot::Mutex;
 
 use crate::cursor::Cursor;
-use crate::error::{ConnectorError, ConnectorErrorKind, Result};
 use crate::id::{PartitionId, StreamName};
 use crate::limits::MAX_ACKNOWLEDGEABLE;
-
-/// The code of the error a report is refused with, of a committed position its host was
-/// neither sent nor asked to read from.
-pub const POSITION_UNSENT: &str = "position_unsent";
 
 /// The positions each host was sent or read from, remembered by a keyed hash of each.
 ///
@@ -175,7 +171,9 @@ impl Sent {
         noted.keep(place, latest, self.limit);
     }
 
-    /// Whether `cursor` of `partition` of `stream` is remembered for `host`.
+    /// Whether `cursor` of `partition` of `stream` is remembered for `host`: a cursor that is not
+    /// is one its partition has moved past, as each partition's newest checkpoint and latest start
+    /// are kept, or one a source started again never sent.
     pub fn knows(
         &self,
         host: Option<&str>,
@@ -192,29 +190,5 @@ impl Sent {
                 || latest.checkpoint == Some(hash)
                 || latest.start == Some(hash)
         })
-    }
-
-    /// Admits `host`'s report that `cursors` of `stream` are committed, where each is
-    /// remembered for it.
-    ///
-    /// # Errors
-    ///
-    /// A transient error with the code [`POSITION_UNSENT`] where one is not: a source started
-    /// again remembers nothing, and a host that reads again is heard for where its read starts.
-    /// The report is refused whole.
-    pub fn admit(
-        &self,
-        host: Option<&str>,
-        stream: &StreamName,
-        cursors: &[(PartitionId, Cursor)],
-    ) -> Result<()> {
-        let known = cursors
-            .iter()
-            .all(|(partition, cursor)| self.knows(host, stream, partition, cursor));
-        if known {
-            return Ok(());
-        }
-        let message = "a position reported committed is none this host was sent or read from";
-        Err(ConnectorError::new(ConnectorErrorKind::Transient, message).with_code(POSITION_UNSENT))
     }
 }
