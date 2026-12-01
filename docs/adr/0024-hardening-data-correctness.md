@@ -104,6 +104,17 @@ JSON exactness ADR 0026's.
     commit lands only while its session is the pipeline's newest, the reads that sessions no newer
     than the switch completed, a crashed run's commit on its way among them, land first and were
     written the old way.
+  - Three streams in four that replace their table, and that are drawn to be written anew in no
+    phase, are read incrementally part way, drawn apart, from a drawn phase on, before the first
+    run that finds a full read an earlier run began left part way with rows of it landed, as an
+    operator changing its read mode would, and never where none does; the incremental read lasts
+    the rest of that phase. Every incremental read is refused `cursor_missing` with no table
+    changed, as the full read fills a generation, and the operator reads the stream in full again,
+    as the refusal asks, which resumes the full read and completes it. Where a crashed run's
+    commit on its way completed the full read first, the incremental read reads nothing more, and
+    is refused nothing. A stream is read so only where its partitions end, or its reads end on a
+    checkpoint outside a streaming world: its source checkpoints alike whichever way it is read,
+    and no following run reads it without end.
   - Incremental reads of partitions that never end are polled, not followed, outside streaming
     worlds: each run reads the rows added since the last, each once.
   - JSON pushes are written as text, so any integer pushes exactly.

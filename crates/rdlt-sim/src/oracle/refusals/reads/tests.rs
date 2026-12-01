@@ -1,10 +1,10 @@
-use rdlt_connector::{Checkpointing, ReadMode};
-use rdlt_engine::{Code, codes};
+use rdlt_connector::{Checkpointing, Epoch, ReadMode};
+use rdlt_engine::{Code, WriteMode, codes};
 
 use super::{Refusal, refusal};
 use crate::rng::SplitMix64;
 use crate::swarm::Features;
-use crate::workload::{Relaxed, SimStream, Workload};
+use crate::workload::{Incremental, Relaxed, SimStream, Switch, Workload};
 
 /// A drawn stream whose first partition holds three rows or more in the first phase, and more in
 /// the next.
@@ -89,4 +89,35 @@ fn a_natural_read_is_refused_only_where_it_pushes_one_checkpoint_group_or_less()
     let left = Relaxed::default();
     assert_eq!(refusal(&stream, left, 0, Some(&[0])), None);
     assert_eq!(refusal(&stream, left, 0, Some(&[1])), must);
+}
+
+#[test]
+fn a_replace_read_incrementally_part_way_is_refused_until_it_is_read_in_full_again() {
+    let mut stream = growing();
+    (stream.reads, stream.write) = ([ReadMode::Full; 2], WriteMode::Replace);
+    let switched = |refused| Relaxed {
+        incremental: Some(Incremental {
+            switch: Switch {
+                phase: 1,
+                epoch: Epoch(1),
+                completed: 0,
+            },
+            refused,
+        }),
+        ..Relaxed::default()
+    };
+    let starts = vec![0; stream.partitions.len()];
+    let cursor = |must| Some(refused(codes::CURSOR_MISSING, must));
+    // Every run that reads each partition once from where its last commit left it meets it.
+    assert_eq!(
+        refusal(&stream, switched(false), 1, Some(&starts)),
+        cursor(true)
+    );
+    assert_eq!(refusal(&stream, switched(false), 1, None), cursor(false));
+    // Read in full again, or in another phase, it meets none.
+    assert_eq!(refusal(&stream, switched(true), 1, Some(&starts)), None);
+    assert_eq!(refusal(&stream, switched(false), 0, Some(&starts)), None);
+    // A full read filling the table is taken on.
+    stream.write = WriteMode::Append;
+    assert_eq!(refusal(&stream, switched(false), 1, Some(&starts)), None);
 }

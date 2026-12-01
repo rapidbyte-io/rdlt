@@ -219,10 +219,11 @@ impl Simulation {
             .filter(|(_, scopes)| !scopes.is_empty())
             .collect();
         let (index, scopes) = pick(&mut rng, &resettable)?;
-        // A stream written anew is not reset, as the model follows its full reads in their order,
-        // and a stream reset is written anew no more; the pick is made first, so the reset draws as
-        // it did.
-        if self.relaxed[*index].rewritten.is_some() {
+        // A stream written anew or read incrementally part way is not reset, as the model follows
+        // its full reads in their order, and a stream reset is switched no more; the pick is made
+        // first, so the reset draws as it did.
+        let relaxed = self.relaxed[*index];
+        if relaxed.rewritten.is_some() || relaxed.incremental.is_some() {
             return None;
         }
         let scope = pick(&mut rng, scopes)

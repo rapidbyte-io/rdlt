@@ -15,11 +15,11 @@ use rdlt_engine::{Nested, OnUnsupported, SchemaPolicy, WriteMode};
 use rdlt_testkit::draw::{draw, mix};
 use rdlt_testkit::drawn::{Scalar, Shape, json, neighbors};
 
-pub use combination::{Combination, End, Ends, REWRITES, SWEPT, unreached, unrewritten};
+pub use combination::{Combination, End, Ends, SWEPT, SWITCHES, unreached, unswitched};
 pub(crate) use reshaping::{CONSTANT, CONSTANT_COLUMN, LISTED, MASK_KEY, REDACTION, TWICE_COLUMN};
 pub use reshaping::{Masked, Reshaping};
 use settings::resolve;
-pub use settings::{Level, Relaxed, Resolved, Rewritten, Switch};
+pub use settings::{Incremental, Level, Relaxed, Resolved, Rewritten, Switch};
 
 use crate::rng::SplitMix64;
 use crate::swarm::{EXCLUDE, Features, RESHAPE};

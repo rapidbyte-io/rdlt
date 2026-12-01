@@ -63,11 +63,16 @@ pub(super) fn predict(world: &World, relaxed: &[Relaxed], phase: usize, exact: b
             }
             None => {}
         }
+        // A read taken on part way pushes the rows after the positions it took on alone, so which
+        // columns arrive is not the model's to say.
+        let taken_on = relaxed
+            .incremental
+            .is_some_and(|incremental| incremental.switch.phase == phase);
         let pruning = prunes(stream, phase);
         for outcome in columns.chain(key) {
             if let Some(code) = outcome.code {
                 prediction.may.insert((stream.name.clone(), code));
-                if outcome.must && !pruning {
+                if outcome.must && !pruning && !taken_on {
                     prediction.must.insert(stream.name.clone());
                 }
             }

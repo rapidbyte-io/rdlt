@@ -33,9 +33,10 @@ pub struct Resolved {
 
 /// What an operator relaxed of a stream: after its runs were refused, frozen schemas now evolve,
 /// refused changes take variant columns, a source whose read sealed none of its rows checkpoints
-/// after its reads' last batch, and a stream no position resumes is reset with its tables; and
-/// once no phase is left to read them again, a source whose reads left rows after their last
-/// checkpoint checkpoints after its reads' last batch too.
+/// after its reads' last batch, and a stream no position resumes is reset with its tables; once no
+/// phase is left to read them again, a source whose reads left rows after their last checkpoint
+/// checkpoints after its reads' last batch too; and where it switched how a stream read in full
+/// is read or written part way, how.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Relaxed {
     /// Whether `Freeze` became `Evolve`.
@@ -51,6 +52,8 @@ pub struct Relaxed {
     pub raced: Option<usize>,
     /// When a stream read in full was written anew, and how.
     pub rewritten: Option<Rewritten>,
+    /// When a stream read in full was read incrementally part way through a phase.
+    pub incremental: Option<Incremental>,
 }
 
 /// When and how an operator wrote a stream read in full anew: a replace appended, or an append
@@ -63,6 +66,18 @@ pub struct Rewritten {
     pub switch: Switch,
     /// How it is written from then on.
     pub write: WriteMode,
+}
+
+/// When an operator read a stream its runs read in full incrementally part way through a phase:
+/// from then on in the phase, and no later, unless a refusal had it read in full again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Incremental {
+    /// Where it was read so.
+    pub switch: Switch,
+    /// Whether the incremental read was refused `cursor_missing`, as the full read it found left
+    /// fills a generation, and the operator read the stream in full again, as the refusal asks,
+    /// which resumes that read.
+    pub refused: bool,
 }
 
 /// Where an operator switched how a stream its runs read in full is read or written, once a run

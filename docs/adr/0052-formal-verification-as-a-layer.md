@@ -343,9 +343,11 @@ A formal layer is added to the layers of its class, never in place of one.
   another place, and a read that is not full resuming a cycle that fills a generation, break the
   first, and a read that is not full leaving a cycle recorded the second. Its header names `tlc`: at
   three rows TLC checks every state, 502 of them, in about a second. `just quint` tests it and
-  simulates 2,000 runs of 40 steps. The simulation changes a stream's modes only between phases,
-  each of which ends with no full read in progress (ADR 0024), so it never meets a cycle under a
-  changed plan; the engine's tests in `tests/it/cycles.rs` hold each case on the memory destination:
+  simulates 2,000 runs of 40 steps. The simulation changes a stream's modes between phases, each of
+  which ends with no full read in progress, and within a phase once a run has left a full read part
+  way (ADR 0024): it writes the stream the other way, appended or replaced, and reads a stream it
+  replaces incrementally, which is refused while the cycle fills a generation and changes no
+  table; the engine's tests in `tests/it/cycles.rs` hold each case on the memory destination:
   a full read resuming or beginning anew for each pair of write modes, history among them, an
   incremental read and a change read resuming a cycle that filled the table and ending it, their
   refusal of a replace cycle with no table changed and its two remedies, a cycle of two partitions,

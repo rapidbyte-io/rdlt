@@ -217,8 +217,9 @@ impl Landed {
 /// where there is none, as an operator left it (`relaxed`), each as often: every row of each full
 /// read completed since, and those its incremental reads sealed since.
 ///
-/// Where the phase `stopped` short, a full read may be in progress too, and where its runs since
-/// left a read part way the other way ([`left_anew`]), that read, each beside the other.
+/// Where the phase `stopped` short, a full read may be in progress too; where an operator read the
+/// stream incrementally part way ([`taken_on`]), or its runs since left a read part way the other
+/// way ([`left_anew`]), the full read left so, each beside the other.
 pub(super) fn landed(
     world: &World,
     (index, relaxed): (usize, Relaxed),
@@ -230,8 +231,9 @@ pub(super) fn landed(
     if stream.reads[phase] == ReadMode::Full {
         let completed = before.map_or(0, |landed| landed.completed[index]);
         let copies = completions(world, &stream.name, phase).saturating_sub(completed);
+        let unfinished = taken_on(world, (stream, relaxed), phase, stopped);
         let left = left_anew(world, (index, relaxed), phase, before);
-        let copies = copies + usize::from(stopped) + usize::from(left);
+        let copies = copies + usize::from(unfinished) + usize::from(left);
         return std::iter::repeat_n(stream.all_rows(phase), copies)
             .flatten()
             .collect();
@@ -268,6 +270,25 @@ pub(super) fn left_anew(
     let earlier = before.is_some_and(|landed| landed.relaxed[index].rewritten.is_some());
     let stream = &world.workload.streams[index].name;
     rewritten.switch.phase == phase && !earlier && still_left(world, stream, rewritten.switch)
+}
+
+/// Whether a full read of `stream` that no completion counts landed rows in `phase`, as an
+/// operator left it (`relaxed`): the full read an incremental read met left part way, where it
+/// stayed so and no refusal had it read in full again; else one in progress where the phase
+/// `stopped` short.
+fn taken_on(
+    world: &World,
+    (stream, relaxed): (&SimStream, Relaxed),
+    phase: usize,
+    stopped: bool,
+) -> bool {
+    let incremental = relaxed
+        .incremental
+        .filter(|incremental| !incremental.refused && incremental.switch.phase == phase);
+    match incremental {
+        Some(incremental) => still_left(world, &stream.name, incremental.switch),
+        None => stopped,
+    }
 }
 
 /// Whether the full read of `stream` an operator found left part way as it made `switch` stayed

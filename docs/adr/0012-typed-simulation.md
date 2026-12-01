@@ -35,15 +35,16 @@ every stored cell by type.
   the engine refused no read of the stream in its attempt. A sweep of 2 500 seeds or more, each
   pull-request and nightly shard and `just ci`'s, fails, naming each, where its checks held none of
   a listed combination, which it misses after a change to the draws about once in two hundred
-  thousand, or none of a stream written anew either way part way (ADR 0024), which it reaches about
-  60 times each way, at least 26 and 28 times as the seeds replayed to measure it bound it, and so
-  misses under once in a hundred billion. A stream refused `cursor_missing` where its rows read
-  again would not hold, so that the phase stops short (ADR 0024), counts its combination as held,
-  its first phase held exactly and the stopped one at most, as the stop decides: else only the
-  streams whose rows hold when read again would reach it. A sweep of 1 000 seeds, where the rarest
-  is reached about five times and a change to the draws would miss one about once in 95, is not held
-  to them. The draws are tied only where the engine refuses a combination or the model cannot hold
-  it, each tie named with its reason beside the list:
+  thousand, or none of a stream switched part way each way (ADR 0024): written anew either way,
+  which it reaches about 60 times each way, at least 26 and 28 times as the seeds replayed to
+  measure it bound it, and read incrementally, replaced, which it reaches about 49 times, at least
+  31 times as they bound it, so that it misses one under once in a hundred billion. A stream refused
+  `cursor_missing` where its rows read again would not hold, so that the phase stops short (ADR
+  0024), counts its combination as held, its first phase held exactly and the stopped one at most,
+  as the stop decides: else only the streams whose rows hold when read again would reach it. A sweep
+  of 1 000 seeds, where the rarest is reached about five times and a change to the draws would miss
+  one about once in 95, is not held to them. The draws are tied only where the engine refuses a
+  combination or the model cannot hold it, each tie named with its reason beside the list:
   - a stream that replaces its table is read in full in every phase, as the engine refuses replace
     with an incremental read;
   - a stream whose rows arrive as runs follow it is read incrementally in every phase, and where
@@ -57,10 +58,15 @@ every stored cell by type.
     checkpoint to the next read holds two or more whole checkpoint groups, so the rows left are one
     group, read again in the batches of the phase that first held them; and a bounded partition a
     first read ending on rows finished does not grow, as it is done;
-  - a stream written anew is never reset, and one a reset raced is written anew no more, as the
-    model follows its full reads in the order they completed, which a reset with its tables would
-    cut short; and one written anew in its first phase counts toward no combination, as that phase
-    did not hold it as its combination writes it.
+  - a stream written anew or read incrementally part way is never reset, and one a reset raced is
+    switched no more, as the model follows its full reads in the order they completed, which a
+    reset with its tables would cut short; and one written anew in its first phase counts toward
+    no combination, as that phase did not hold it as its combination writes it;
+  - a stream drawn to be written anew is not read incrementally part way, as the model follows one
+    switch of a stream; and one is read so only where its partitions end or, outside a streaming
+    world, its reads end on a checkpoint, as its source decides where a read checkpoints by the
+    phase's read, and a following run would follow its partitions without end, beyond the places
+    its configuration leaves.
 - **The oracle reads every cell by type.** The destination keeps each stored row's Arrow data. For
   every row the model expects, as often as the model expects it, the oracle requires each source
   value in exactly one of its column's own and variant columns, whose type holds the value's

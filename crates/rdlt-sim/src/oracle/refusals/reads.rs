@@ -1,9 +1,10 @@
 //! The refusals of a stream's reads that no schema decides: of a phase that reads incrementally
-//! partitions that never end, which a full read before it finished, and of an incremental read of
-//! such partitions that seals none of the rows it pushes.
+//! partitions that never end, which a full read before it finished, of an incremental read of such
+//! partitions that seals none of the rows it pushes, and of an incremental read of a stream whose
+//! full read fills a generation part way.
 
 use rdlt_connector::ReadMode;
-use rdlt_engine::{Code, codes};
+use rdlt_engine::{Code, WriteMode, codes};
 
 use crate::workload::{Relaxed, SimStream};
 
@@ -37,6 +38,19 @@ pub(super) fn refusal(
     phase: usize,
     starts: Option<&[usize]>,
 ) -> Option<Refusal> {
+    // An operator read it incrementally where a replace was part way, its rows in a generation not
+    // yet swapped in: every such read is refused until the operator reads it in full again, but
+    // where a crashed run's commit on its way completed the replace first.
+    let incremental = relaxed
+        .incremental
+        .is_some_and(|incremental| incremental.switch.phase == phase && !incremental.refused);
+    if incremental && stream.write == WriteMode::Replace {
+        let code = codes::CURSOR_MISSING;
+        return Some(Refusal {
+            code,
+            must: starts.is_some(),
+        });
+    }
     let ends_on_rows = !stream.final_checkpoint && relaxed.mended.is_none();
     if !stream.unbounded || !ends_on_rows || stream.reads[phase] != ReadMode::Incremental {
         return None;

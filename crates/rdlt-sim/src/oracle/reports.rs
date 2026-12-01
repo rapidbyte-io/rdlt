@@ -23,15 +23,22 @@ pub(super) struct Reported<'a> {
     /// Where state holds a partition of a stream at a cursor, by their names; none where it
     /// is done or has no position.
     pub(super) stands: fn(&World, &str, &str) -> Option<u64>,
-    /// Whether every attempt reads the stream's partitions again from where state holds them,
-    /// and so reports them: a full read that completed is not read again.
-    pub(super) repeats: fn(&World, &str) -> bool,
     /// Whether a run whose reports are all refused is tried: not where a source sends rows
     /// again whenever it resumes, since every attempt then lands rows and none is the last.
     pub(super) refusable: bool,
 }
 
 impl Reported<'_> {
+    /// Whether every attempt reads `stream`'s partitions again from where state holds them, and
+    /// so reports them: its plan's read is not full, as a full read that completed is not read
+    /// again.
+    fn repeats(&self, stream: &str) -> bool {
+        let plans = self.plans.iter().flat_map(PipelinePlan::streams);
+        plans
+            .filter(|plan| plan.name().to_string() == stream)
+            .any(|plan| plan.read_mode() != ReadMode::Full)
+    }
+
     /// Runs every pipeline once more, without faults, against a source started again.
     async fn run_again(&self) -> Vec<Executed> {
         self.world.set_faulty(false);
@@ -90,8 +97,7 @@ impl Reported<'_> {
             .read()
             .into_iter()
             .filter(|((stream, partition), _)| {
-                (self.repeats)(self.world, stream)
-                    && (self.stands)(self.world, stream, partition).is_some()
+                self.repeats(stream) && (self.stands)(self.world, stream, partition).is_some()
             })
             .map(|((stream, _), _)| stream)
             .collect();
@@ -120,13 +126,6 @@ fn stands(world: &World, stream: &str, partition: &str) -> Option<u64> {
     committed_next(world, &name, &id).filter(|next| *next != u64::MAX)
 }
 
-/// Whether `stream` is read incrementally in the last phase, as the runs checked read it.
-fn incremental(world: &World, stream: &str) -> bool {
-    let streams = &world.workload.streams;
-    let found = streams.iter().find(|found| found.name == stream);
-    found.is_some_and(|found| found.reads[PHASES - 1] == ReadMode::Incremental)
-}
-
 impl Simulation {
     /// Checks the reports of every pipeline, each read to its sources' ends.
     pub(super) async fn check_reports(&self, seed: Seed) {
@@ -143,7 +142,6 @@ impl Simulation {
             name: &self.name,
             placing: self.placing.as_ref(),
             stands,
-            repeats: incremental,
             refusable: true,
         };
         reported.check(seed).await;

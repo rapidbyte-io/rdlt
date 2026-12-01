@@ -20,6 +20,7 @@ use crate::reached::Reach;
 use crate::rng::SplitMix64;
 use crate::seed::Seed;
 use crate::workload::{PHASES, Rewritten, SimStream, Switch, Workload};
+use crate::world::World;
 
 /// What the draw of the streams an operator writes anew mixes into the seed: "rewrite" in ASCII.
 const REWRITE: u64 = 0x0072_6577_7269_7465;
@@ -86,6 +87,19 @@ fn rewritten_as(stream: &SimStream, phase: usize) -> Option<WriteMode> {
     }
 }
 
+/// Whether a full read of `stream` an earlier run of `world` began is left part way with rows of it
+/// landed.
+pub(super) fn left_part_way(world: &World, stream: &SimStream) -> bool {
+    let name = StreamName::new(&stream.name).expect("valid stream name");
+    // A read in progress holds positions of its own alone: its first commit deleted the positions
+    // of the reads before it.
+    let landed = (0..stream.partitions.len()).any(|partition| {
+        let id = PartitionId::parse(format!("p{partition}")).expect("valid partition id");
+        committed_next(world, &name, &id).is_some_and(|next| next > 0)
+    });
+    landed && reads_in_progress_of(world, &name)
+}
+
 impl Simulation {
     /// Writes anew, before a run of `phase`, each stream drawn to be written anew in it or an
     /// earlier phase whose full read an earlier run began is left part way with rows of it landed,
@@ -101,15 +115,7 @@ impl Simulation {
                 continue;
             }
             let stream = &self.world.workload.streams[index];
-            let name = StreamName::new(&stream.name).expect("valid stream name");
-            // A read in progress holds positions of its own alone: its first commit deleted the
-            // positions of the reads before it.
-            let landed = (0..stream.partitions.len()).any(|partition| {
-                let id = PartitionId::parse(format!("p{partition}")).expect("valid partition id");
-                committed_next(&self.world, &name, &id).is_some_and(|next| next > 0)
-            });
-            let left = landed && reads_in_progress_of(&self.world, &name);
-            if !left {
+            if !left_part_way(&self.world, stream) {
                 continue;
             }
             let pipeline = PipelineId::parse(PIPELINES[index % self.world.workload.pipelines])

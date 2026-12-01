@@ -11,6 +11,7 @@ mod events;
 mod expected;
 mod faulty;
 mod filtered;
+mod incremental;
 mod intruder;
 mod ledger;
 mod memory;
@@ -55,6 +56,7 @@ use counted::check_counted;
 use events::Runs;
 use expected::Discards;
 use faulty::Faulty;
+use incremental::{Incrementing, incrementing};
 use ledger::Ledger;
 #[cfg(test)]
 pub(crate) use memory::beyond_charge;
@@ -163,25 +165,25 @@ async fn simulate(seed: Seed, env: Arc<SimEnv>, net: Option<Arc<Net>>, threaded:
         waited(seed, !threaded && world.workload.features.faults),
     );
     let (limits, budget) = (config.limits(), config.memory().get());
-    let partitions = u64::try_from(config.partitions().get()).unwrap_or(u64::MAX);
-    let buffer = config.partition_buffer().get();
     let (allowance, placing) = placed(seed, &world, env.inline(), net, &mut rng, limits, &canary);
     world.press(pressed(seed, &config, &world.workload));
+    let rewriting = rewriting(seed, &world.workload);
     let mut simulation = Simulation {
         seed,
+        partitions: u64::try_from(config.partitions().get()).unwrap_or(u64::MAX),
+        buffer: config.partition_buffer().get(),
         runs: Runs::new(config, env),
         placing,
         relaxed: vec![Relaxed::default(); world.workload.streams.len()],
         succeeded: vec![vec![0; world.workload.pipelines]; PHASES],
         started: vec![vec![0; world.workload.pipelines]; PHASES],
         swapping,
-        rewriting: rewriting(seed, &world.workload),
+        incrementing: incrementing(seed, &world.workload, &rewriting),
+        rewriting,
         world,
         name,
         budget,
         ledger: Ledger::default(),
-        partitions,
-        buffer,
         threaded,
         allowance,
         attacks: 0,
@@ -201,8 +203,7 @@ async fn simulate(seed: Seed, env: Arc<SimEnv>, net: Option<Arc<Net>>, threaded:
     violations.extend(logged.leaks());
     drop(registered);
     assert!(violations.is_empty(), "seed {seed}: {violations:#?}");
-    let reached = reached(&simulation.world, simulation.placing.as_ref());
-    simulation.checked(digest, clock.instant() - started, reached)
+    simulation.checked(digest, clock.instant() - started)
 }
 
 /// One simulation: its world, what its runs share, and what an operator relaxed after refusals.
@@ -224,6 +225,9 @@ struct Simulation {
     swapping: Swapping,
     /// The streams an operator writes anew part way, and where it did while a read was left so.
     rewriting: Rewriting,
+    /// The streams an operator reads incrementally part way through their last phase, and those
+    /// it read so.
+    incrementing: Incrementing,
     /// Bytes: the engine's memory budget, which no run reserves more than.
     budget: u64,
     /// What its runs left: their trace, their waits on the budget, and the last one's length.
@@ -250,7 +254,8 @@ struct Simulation {
 
 impl Simulation {
     /// What the simulation left, `simulated` being how long it took on its own clock.
-    fn checked(self, digest: Digest, simulated: Duration, reached: Reached) -> Checked {
+    fn checked(self, digest: Digest, simulated: Duration) -> Checked {
+        let reached = reached(&self.world, self.placing.as_ref());
         Checked {
             digest,
             trace: self.ledger.trace(),
@@ -285,6 +290,7 @@ impl Simulation {
             settled(seed, &self.world, self.placing.as_ref()).await;
             check_contents(&self.world, &self.relaxed, phase, stopped, seed);
             self.checked_rewrites(phase, stopped);
+            self.checked_increments(stopped);
             check_completed(
                 &self.world,
                 (&self.started, &self.succeeded, &self.relaxed),
@@ -343,6 +349,7 @@ impl Simulation {
         settled(seed, &self.world, self.placing.as_ref()).await;
         check_contents(&self.world, &self.relaxed, phase, stopped, seed);
         self.checked_rewrites(phase, stopped);
+        self.checked_increments(stopped);
         check_completed(
             &self.world,
             (&self.started, &self.succeeded, &self.relaxed),
@@ -397,7 +404,8 @@ impl Simulation {
             if !pending {
                 break;
             }
-            for pipeline in self.rewrite(phase) {
+            let switched = self.rewrite(phase);
+            for pipeline in switched.into_iter().chain(self.increment(phase)) {
                 succeeded[pipeline] = false;
             }
             let disrupted = faults.faulty(runs);

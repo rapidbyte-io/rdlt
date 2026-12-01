@@ -66,8 +66,8 @@ pub use seed::{
 pub use source::{SimCursor, SimSource, SimSourceConfig, schema};
 pub use swarm::Features;
 pub use workload::{
-    Combination, Drift, End, Ends, Excluded, Excluding, Level, Masked, PHASES, REWRITES, Relaxed,
-    Reshaping, Resolved, Rewritten, Row, SWEPT, SimStream, Switch, Workload, unreached,
-    unrewritten,
+    Combination, Drift, End, Ends, Excluded, Excluding, Incremental, Level, Masked, PHASES,
+    Relaxed, Reshaping, Resolved, Rewritten, Row, SWEPT, SWITCHES, SimStream, Switch, Workload,
+    unreached, unswitched,
 };
 pub use world::{Told, World};

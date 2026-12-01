@@ -3,9 +3,9 @@
 
 use std::sync::Arc;
 
-use rdlt_connector::{ColumnPath, PipelineId, Secret, StreamName};
+use rdlt_connector::{ColumnPath, PipelineId, ReadMode, Secret, StreamName};
 use rdlt_engine::{
-    Code, Literal, Mask, Op, PipelinePlan, Report, StreamPlan, Transform, Until, codes,
+    Code, Literal, Mask, Op, PipelinePlan, Report, StreamPlan, Transform, Until, WriteMode, codes,
 };
 use rdlt_sql::Sql;
 
@@ -204,8 +204,9 @@ impl Simulation {
     }
 
     /// Answers a refusal of `stream` coded `code` that `phase`'s runs met, as an operator would:
-    /// relaxes it, or resets with its tables a stream no position resumes, where its rows still
-    /// hold as the model has them once read again; or it stops the phase short.
+    /// relaxes it; reads in full again a stream it read incrementally part way; or resets with its
+    /// tables a stream no position resumes, where its rows still hold as the model has them once
+    /// read again; or it stops the phase short.
     async fn answer(&mut self, stream: &str, code: Code, phase: usize) -> Answer {
         self.world.reach(Reach::Refused);
         if code == codes::MERGE_KEY_CHANGED {
@@ -224,7 +225,10 @@ impl Simulation {
             refusals::relax(&self.world, &mut self.relaxed, (stream, code), phase);
             return Answer::Relaxed;
         }
-        if !rereadable(&streams[index]) {
+        if self.read_in_full_again(index, phase) {
+            return Answer::Relaxed;
+        }
+        if !rereadable(&self.world.workload.streams[index]) {
             self.world.reach_combination(stream);
             return Answer::Stopped;
         }
@@ -363,7 +367,10 @@ fn reshaped(mut plan: StreamPlan, stream: &SimStream) -> StreamPlan {
 }
 
 /// The plan of `workload`'s pipeline `pipeline` in `phase`, of the streams it loads, each read as
-/// the phase reads it and with its settings as `relaxed` leaves them.
+/// the phase reads it and with its settings as `relaxed` leaves them: read incrementally from where
+/// an operator read it so part way in the phase, until a refusal had it read in full again, a
+/// replace then appended, as an incremental read replaces nothing; and written as it wrote it
+/// anew.
 pub(super) fn plan(
     workload: &Workload,
     relaxed: &[Relaxed],
@@ -380,11 +387,21 @@ pub(super) fn plan(
         .map(|(_, (stream, relaxed))| {
             let name = StreamName::new(&stream.name).expect("valid stream name");
             let settings = stream.schema.relaxing(stream.pipeline, *relaxed);
-            let write = relaxed
-                .rewritten
-                .map_or(stream.write, |rewritten| rewritten.write);
+            let incremental = relaxed.incremental.is_some_and(|incremental| {
+                incremental.switch.phase == phase && !incremental.refused
+            });
+            let read = if incremental {
+                ReadMode::Incremental
+            } else {
+                stream.reads[phase]
+            };
+            let write = match relaxed.rewritten {
+                Some(rewritten) => rewritten.write,
+                None if incremental && stream.write == WriteMode::Replace => WriteMode::Append,
+                None => stream.write,
+            };
             let mut plan = StreamPlan::new(name)
-                .read(stream.reads[phase])
+                .read(read)
                 .write(write)
                 .schema(settings.engine());
             for drift in &stream.drift {

@@ -10,7 +10,7 @@ use crate::oracle::PIPELINES;
 use crate::rng::SplitMix64;
 use crate::seed::Seed;
 use crate::swarm::Features;
-use crate::workload::{PHASES, Relaxed, Rewritten, SimStream, Switch, Workload};
+use crate::workload::{Incremental, PHASES, Relaxed, Rewritten, SimStream, Switch, Workload};
 use crate::world::{Registered, World};
 
 /// A merge stream whose partitions share keys, with rows in more than one partition.
@@ -303,4 +303,43 @@ fn a_read_left_part_way_the_other_way_lands_beside_the_reads_only_where_the_runs
     // A commit of the switch's session on its way completed the read it found left, landing
     // before any of a newer session.
     assert_eq!(landing("left-completed", &[1, 2, 3], None), (3, false));
+}
+
+#[test]
+fn a_replace_read_in_full_again_once_refused_lands_as_its_reads_completed() {
+    let (registered, index) = read_in_full("read-again", WriteMode::Replace);
+    let world = registered.world();
+    let stream = &world.workload.streams[index];
+    let pipeline = PipelineId::parse(PIPELINES[index % world.workload.pipelines]).unwrap();
+    // A read completed, and another the switch found left and the read in full again completed.
+    complete_by(
+        world,
+        &pipeline,
+        (&stream.name, 1),
+        (GenerationId(1), Epoch(1)),
+    );
+    let switched = |refused| Relaxed {
+        incremental: Some(Incremental {
+            switch: Switch {
+                phase: 1,
+                epoch: Epoch(2),
+                completed: 1,
+            },
+            refused,
+        }),
+        ..Relaxed::default()
+    };
+    let rows = stream.all_rows(1).len();
+    let copies = |relaxed, stopped| landed(world, (index, relaxed), 1, stopped, None).len() / rows;
+    // Before the refusal, the read left part way landed what it committed.
+    assert_eq!(copies(switched(false), false), 2);
+    complete_by(
+        world,
+        &pipeline,
+        (&stream.name, 1),
+        (GenerationId(2), Epoch(3)),
+    );
+    assert_eq!(copies(switched(true), false), 2);
+    // Stopped short, a full read may be in progress again.
+    assert_eq!(copies(switched(true), true), 3);
 }

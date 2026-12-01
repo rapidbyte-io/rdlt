@@ -187,7 +187,6 @@ impl Changing<'_> {
             name: self.name,
             placing: self.placing,
             stands,
-            repeats: |_, _| true,
             refusable: world
                 .changes
                 .streams

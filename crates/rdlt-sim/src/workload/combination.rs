@@ -39,9 +39,10 @@ use crate::reached::{Reach, Reached};
 /// A shorter sweep, as the simulation recipe's and the coverage run's of a thousand seeds, is held
 /// to none: the rarest combination is reached about five times in a thousand seeds, so a change to
 /// the draws would miss one about once in 95, where 2500 seeds miss one about once in two hundred
-/// thousand. Each way of [`REWRITES`] is reached about 60 times in 2500 seeds, and at least 26
-/// and 28 times by what the seeds replayed to measure it bound, so a sweep that long misses one
-/// under once in a hundred billion: [`unrewritten`] holds it to them too.
+/// thousand. The ways of [`SWITCHES`] are reached, in 2500 seeds, about 60 times each written
+/// anew, and about 49 times read incrementally, replaced; what the seeds replayed to measure them
+/// bound is at least 26 and 28, and 31 times, so a sweep that long misses one under once in a
+/// hundred billion: [`unswitched`] holds it to them too.
 pub const SWEPT: usize = 2500;
 
 /// How a stream is read and written, as a sweep reaches it.
@@ -193,16 +194,21 @@ pub fn unreached(reached: impl IntoIterator<Item = Reached>) -> Vec<Combination>
         .collect()
 }
 
-/// The ways a stream is written anew part way that a long sweep must reach too: appended, then
-/// replaced, and replaced, then appended, each while a full read its runs began was left part way.
-pub const REWRITES: [Reach; 2] = [Reach::AppendedThenReplaced, Reach::ReplacedThenAppended];
+/// The ways a stream is switched part way that a long sweep must reach too, each while a full read
+/// its runs began was left part way: written anew, appended, then replaced, and replaced, then
+/// appended; and replaced, then read incrementally.
+pub const SWITCHES: [Reach; 3] = [
+    Reach::AppendedThenReplaced,
+    Reach::ReplacedThenAppended,
+    Reach::ReplacedThenIncremental,
+];
 
-/// The ways of [`REWRITES`] none of `reached` reached, in their order.
-pub fn unrewritten(reached: impl IntoIterator<Item = Reached>) -> Vec<Reach> {
+/// The ways of [`SWITCHES`] none of `reached` reached, in their order.
+pub fn unswitched(reached: impl IntoIterator<Item = Reached>) -> Vec<Reach> {
     let every: Vec<Reached> = reached.into_iter().collect();
-    REWRITES
+    SWITCHES
         .into_iter()
-        .filter(|rewrite| !every.iter().any(|reached| reached.has(*rewrite)))
+        .filter(|switch| !every.iter().any(|reached| reached.has(*switch)))
         .collect()
 }
 

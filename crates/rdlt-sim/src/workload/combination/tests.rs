@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use rdlt_connector::ReadMode;
 use rdlt_engine::WriteMode;
 
-use super::{Combination, End, Ends, REWRITES, SWEPT, unreached, unrewritten};
+use super::{Combination, End, Ends, SWEPT, SWITCHES, unreached, unswitched};
 use crate::reached::{Reach, Reached};
 use crate::rng::SplitMix64;
 use crate::swarm::Features;
@@ -120,14 +120,15 @@ fn a_combination_is_unreached_until_some_seed_reached_it() {
 }
 
 #[test]
-fn a_way_a_stream_is_written_anew_is_unreached_until_some_seed_reached_it() {
-    assert_eq!(unrewritten([Reached::default()]), REWRITES);
+fn a_way_a_stream_is_switched_is_unreached_until_some_seed_reached_it() {
+    assert_eq!(unswitched([Reached::default()]), SWITCHES);
     let mut reached = Reached::default();
     reached.add(Reach::ReplacedThenAppended);
-    assert_eq!(
-        unrewritten([Reached::default(), reached]),
-        [Reach::AppendedThenReplaced]
-    );
-    reached.add(Reach::AppendedThenReplaced);
-    assert!(unrewritten([reached]).is_empty());
+    let missed = unswitched([Reached::default(), reached]);
+    assert_eq!(missed.len(), SWITCHES.len() - 1);
+    assert!(!missed.contains(&Reach::ReplacedThenAppended));
+    for switch in SWITCHES {
+        reached.add(switch);
+    }
+    assert!(unswitched([reached]).is_empty());
 }

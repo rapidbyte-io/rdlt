@@ -1,6 +1,6 @@
 use rdlt_sim::{
     Features, Reach, Recorded, SWEPT, Seed, SimStream, SplitMix64, Weight, Workload,
-    check_exactly_once, for_each_seed, picked, seeds, unreached, unrewritten,
+    check_exactly_once, for_each_seed, picked, seeds, unreached, unswitched,
 };
 
 /// Seeds on which the simulation once found a defect, each held to the path it found it on.
@@ -86,11 +86,11 @@ fn every_row_lands_exactly_once_through_faults_crashes_and_concurrent_runs() {
         .iter()
         .map(ToString::to_string)
         .collect();
-    let rewrites = unrewritten(reached());
+    let switches = unswitched(reached());
     missed.extend(
-        rewrites
+        switches
             .iter()
-            .map(|rewrite| format!("written anew: {rewrite:?}")),
+            .map(|switch| format!("switched part way: {switch:?}")),
     );
     assert!(
         seeds < SWEPT || missed.is_empty(),
@@ -206,21 +206,26 @@ fn a_seed_whose_stream_is_reset_as_cursor_missing_says_passes() {
     );
 }
 
-/// Seeds whose stream is written anew while a full read its runs began is left part way, each
-/// with the way it is written anew: appended, then replaced, and replaced, then appended.
+/// Seeds whose stream is switched while a full read its runs began is left part way, each with the
+/// way it is switched: written anew, appended, then replaced, and replaced, then appended; and read
+/// incrementally, replaced.
 ///
-/// Each was confirmed to fail with ADR 0004's rule undone that a full read resumes a read left
-/// part way only where it fills the same place; a seed kept in its stead must be confirmed so.
-const REWRITTEN: [(u64, Reach); 2] = [
+/// Each was confirmed to fail with a rule of ADR 0004 undone: written anew, that a full read
+/// resumes a read left part way only where it fills the same place; read incrementally, that a read
+/// that is not full is refused a full read filling a generation. A seed kept in its stead must be
+/// confirmed so. Seed 366 has neither faults nor disruptions, so it holds the checks only such
+/// seeds make.
+const SWITCHED: [(u64, Reach); 4] = [
     (364, Reach::AppendedThenReplaced),
     (2, Reach::ReplacedThenAppended),
+    (12, Reach::ReplacedThenIncremental),
+    (366, Reach::ReplacedThenIncremental),
 ];
 
-/// Seeds whose stream is written anew part way pass, so neither way drops out of the simulation
-/// unseen.
+/// Seeds whose stream is switched part way pass, so no way drops out of the simulation unseen.
 #[test]
-fn seeds_whose_stream_is_written_anew_part_way_pass() {
-    for (seed, path) in REWRITTEN {
+fn seeds_whose_stream_is_switched_part_way_pass() {
+    for (seed, path) in SWITCHED {
         let checked = check_exactly_once(Seed::new(seed));
         assert!(
             checked.reached.has(path),
