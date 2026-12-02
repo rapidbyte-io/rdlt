@@ -304,6 +304,30 @@ fn receipts_counting_past_a_total_are_refused_and_change_nothing() {
 }
 
 #[test]
+fn a_receipt_counting_other_rows_than_were_sealed_names_the_stream_of_a_commit_of_one_alone() {
+    let orders = StreamName::new("orders").unwrap();
+    for (streams, named) in [
+        (&[][..], None),
+        (&[("orders", 3, 0)][..], Some(&orders)),
+        (&[("orders", 3, 0), ("users", 4, 0)][..], None),
+    ] {
+        let sealed = commit(Epoch(1), 9, streams);
+        let error =
+            super::counted(sealed.receipt.key, sealed.receipt.rows, &sealed.streams).unwrap_err();
+        assert_eq!(
+            (error.kind(), error.code(), error.is_retryable()),
+            (
+                ErrorKind::Destination,
+                Some(codes::RECEIPT_ROWS_MISMATCH),
+                false
+            ),
+            "{error}"
+        );
+        assert_eq!(error.stream(), named, "{error}");
+    }
+}
+
+#[test]
 fn discards_name_their_first_columns_and_count_the_rows_and_values_of_the_rest() {
     let table: Arc<str> = Arc::from("orders");
     let column = |index: usize| Arc::<str>::from(format!("c{index:03}"));
