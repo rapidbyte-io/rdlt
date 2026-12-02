@@ -382,6 +382,24 @@ fn a_catalog_that_cannot_be_moved_away_is_not_released() {
 }
 
 #[test]
+fn a_note_that_cannot_be_removed_is_an_error_not_a_missing_note() {
+    let (root, rdlt) = private();
+    let claimed = root.path().join("claimed");
+    let notes = claimed.join(crate::files::manifest::pipeline_dir(&pipeline("a")));
+    // A file where the pipeline's notes belong cannot be opened.
+    std::fs::create_dir(&claimed).unwrap();
+    std::fs::write(&notes, b"").unwrap();
+    let released = release(&rdlt, "t", &pipeline("a"), WAIT, || Ok(true));
+    assert!(released.is_err(), "{released:?}");
+    // A directory where the note belongs cannot be removed as one.
+    std::fs::remove_file(&notes).unwrap();
+    std::fs::create_dir_all(notes.join("t")).unwrap();
+    let released = release(&rdlt, "t", &pipeline("a"), WAIT, || Ok(true));
+    assert!(released.is_err(), "{released:?}");
+    assert!(notes.join("t").is_dir());
+}
+
+#[test]
 fn a_release_waits_for_a_claim_under_way() {
     let (root, rdlt) = private();
     claim(&rdlt, "t", &pipeline("a")).unwrap();
